@@ -202,6 +202,7 @@ Debian 13 系统包（源自上游 `add_debian_based_deps`，按本项目裁剪�
 | `virtual_display_watchdog` | 布尔 | true | 是否启用独立看门狗（强烈建议保持开启） |
 | `virtual_display_target` | 字符串 | 空（虚拟屏） | 目标显示器 connector 名；空或 `virtual` 为创建虚拟屏 |
 | `virtual_display_client_profiles` | 映射 | 空 | 按客户端 `unique_id` 覆盖模式/分辨率/刷新率/目标屏 |
+| `adaptive_bitrate` | 布尔 | true | 服务端自适应码率：按客户端丢包反馈（标准协议 IDX_LOSS_STATS）细档调整编码码率，拥塞快降（重度 ×0.70 / 中度 ×0.85 / 轻微 ×0.92）、稳定慢升（5 次无丢包 +6%），上限客户端请求码率、下限 2 Mbps；反馈形态借鉴基地版 ABR 的丢帧比例信号与总预算思路，档位为本项目自定 |
 
 设计原则：
 

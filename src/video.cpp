@@ -27,6 +27,7 @@ extern "C" {
 }
 
 // local includes
+#include "adaptive_bitrate.h"
 #include "cbs.h"
 #include "config.h"
 #include "display_device.h"
@@ -535,6 +536,27 @@ namespace video {
       request_idr_frame();
     }
 
+    /**
+     * @brief Retarget rate control; FFmpeg NVENC reconfigures in place when
+     *        the context bitrate changes between frames, so no encoder
+     *        recreation or keyframe flash is needed.
+     * @param bitrate_bps New target bitrate in bits per second.
+     * @return True when applied.
+     */
+    bool set_bitrate(int bitrate_bps) override {
+      if (!avcodec_ctx || bitrate_bps <= 0) {
+        return false;
+      }
+      avcodec_ctx->bit_rate = bitrate_bps;
+      avcodec_ctx->rc_max_rate = bitrate_bps;
+      avcodec_ctx->rc_min_rate = bitrate_bps;
+      if (avcodec_ctx->rc_buffer_size > 0 && avcodec_ctx->framerate.num > 0 && avcodec_ctx->framerate.den > 0) {
+        const int fps = std::max(1, avcodec_ctx->framerate.num / avcodec_ctx->framerate.den);
+        avcodec_ctx->rc_buffer_size = bitrate_bps / fps;
+      }
+      return true;
+    }
+
     avcodec_ctx_t avcodec_ctx;  ///< FFmpeg codec context owned by the encode session.
     std::unique_ptr<platf::avcodec_encode_device_t> device;  ///< Platform device used by the FFmpeg hardware encoder.
 
@@ -709,6 +731,8 @@ namespace video {
     safe::mail_raw_t::event_t<bool> shutdown_event;  ///< Event raised when the stream should shut down.
     safe::mail_raw_t::queue_t<packet_t> packets;  ///< Queue receiving encoded video packets for the stream sender.
     safe::mail_raw_t::event_t<bool> idr_events;  ///< Event raised when an IDR frame is requested.
+    safe::mail_raw_t::event_t<std::pair<int, int>> loss_stats_events;  ///< Client loss reports for adaptive bitrate.
+    std::optional<adaptive_bitrate::controller_t> abr;  ///< Adaptive bitrate controller, created on first feedback.
     safe::mail_raw_t::event_t<hdr_info_t> hdr_events;  ///< Event carrying updated HDR metadata.
     safe::mail_raw_t::event_t<input::touch_port_t> touch_port_events;  ///< Event carrying updated touch viewport metadata.
 
@@ -2780,6 +2804,12 @@ namespace video {
     auto shutdown_event = mail->event<bool>(mail::shutdown);
     auto packets = mail::man->queue<packet_t>(mail::video_packets);
     auto idr_events = mail->event<bool>(mail::idr);
+    auto loss_stats_events = mail->event<std::pair<int, int>>(mail::loss_stats);
+    const int abr_cap_kbps = (config::video.max_bitrate > 0) ? std::min(config.bitrate, config::video.max_bitrate) : config.bitrate;
+    adaptive_bitrate::controller_t abr {abr_cap_kbps};
+    if (config::video.adaptive_bitrate) {
+      BOOST_LOG(info) << "[abr] Adaptive bitrate enabled, cap "sv << abr_cap_kbps << " kbps, floor 2000 kbps"sv;
+    }
     auto invalidate_ref_frames_events = mail->event<std::pair<int64_t, int64_t>>(mail::invalidate_ref_frames);
 
     {
@@ -2809,6 +2839,16 @@ namespace video {
 
       if (requested_idr_frame) {
         session->request_idr_frame();
+      }
+
+      while (loss_stats_events->peek()) {
+        if (auto report = loss_stats_events->pop(0ms); report && config::video.adaptive_bitrate) {
+          if (const auto next = abr.on_feedback(report->first, report->second)) {
+            if (session->set_bitrate(*next * 1000)) {
+              BOOST_LOG(info) << "[abr] Bitrate adjusted to "sv << *next << " kbps (loss "sv << report->first << " in "sv << report->second << " ms)"sv;
+            }
+          }
+        }
       }
 
       std::optional<std::chrono::steady_clock::time_point> frame_timestamp;
@@ -3120,6 +3160,21 @@ namespace video {
             ctx->idr_events->pop();
           }
 
+          while (ctx->loss_stats_events && ctx->loss_stats_events->peek()) {
+            if (auto report = ctx->loss_stats_events->pop(0ms); report && config::video.adaptive_bitrate) {
+              if (!ctx->abr) {
+                const int cap_kbps = (config::video.max_bitrate > 0) ? std::min(ctx->config.bitrate, config::video.max_bitrate) : ctx->config.bitrate;
+                ctx->abr.emplace(cap_kbps);
+                BOOST_LOG(info) << "[abr] Adaptive bitrate enabled, cap "sv << cap_kbps << " kbps, floor 2000 kbps"sv;
+              }
+              if (const auto next = ctx->abr->on_feedback(report->first, report->second)) {
+                if (pos->session->set_bitrate(*next * 1000)) {
+                  BOOST_LOG(info) << "[abr] Bitrate adjusted to "sv << *next << " kbps (loss "sv << report->first << " in "sv << report->second << " ms)"sv;
+                }
+              }
+            }
+          }
+
           if (frame_captured && pos->session->convert(*captured_image)) {
             BOOST_LOG(error) << "Could not convert image"sv;
             ctx->shutdown_event->raise(true);
@@ -3331,6 +3386,8 @@ namespace video {
         mail->event<bool>(mail::shutdown),
         mail::man->queue<packet_t>(mail::video_packets),
         std::move(idr_events),
+        mail->event<std::pair<int, int>>(mail::loss_stats),
+        std::nullopt,
         mail->event<hdr_info_t>(mail::hdr),
         mail->event<input::touch_port_t>(mail::touch_port),
         config,

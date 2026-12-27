@@ -551,6 +551,16 @@ namespace video {
      * @param last_frame Last frame.
      */
     virtual void invalidate_ref_frames(int64_t first_frame, int64_t last_frame) = 0;
+
+    /**
+     * @brief Change the encoder target bitrate without recreating the session.
+     * @param bitrate_bps New target bitrate in bits per second.
+     * @return True when the encoder accepted the change.
+     */
+    virtual bool set_bitrate(int bitrate_bps) {
+      (void) bitrate_bps;
+      return false;
+    }
   };
 
   // encoders

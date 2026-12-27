@@ -300,6 +300,7 @@ namespace config {
     vd_t vd;  ///< Virtual display settings.
 
     int max_bitrate;  ///< Maximum bitrate ceiling in kbps for bitrate requested from the client.
+    bool adaptive_bitrate;  ///< Adapt encoder bitrate to client loss feedback (server-side ABR).
     double minimum_fps_target;  ///< Lowest framerate that will be used when streaming. Range 0-1000, 0 = half of client's requested framerate.
   };
 

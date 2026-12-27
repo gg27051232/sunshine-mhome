@@ -527,7 +527,9 @@
     "virtual_display_mode_desc": "How the virtual display is combined with physical displays for each stream. Changes take effect on the next connection.",
     "virtual_display_scale": "Virtual display scale",
     "virtual_display_scale_auto": "Auto",
-    "virtual_display_scale_desc": "Logical scale applied when the virtual display is created each session (a scale picked in GNOME settings does not persist). Auto picks by stream width: up to 1920 -> 100%, 1921-2559 -> 125%, 2560-3839 -> 150%, 3840 and above -> 200%. 175% is manual only. If GNOME does not offer the exact value, the nearest supported scale is used. Changes take effect on the next connection."
+    "virtual_display_scale_desc": "Logical scale applied when the virtual display is created each session (a scale picked in GNOME settings does not persist). Auto picks by stream width: up to 1920 -> 100%, 1921-2559 -> 125%, 2560-3839 -> 150%, 3840 and above -> 200%. 175% is manual only. If GNOME does not offer the exact value, the nearest supported scale is used. Changes take effect on the next connection.",
+    "adaptive_bitrate": "Adaptive bitrate (server-side ABR)",
+    "adaptive_bitrate_desc": "Adjust the encoder bitrate during streaming from client packet-loss feedback: fine proportional steps down on congestion, slow recovery when stable, capped at the client-requested bitrate with a 2 Mbps floor. Works with standard Moonlight clients; no private protocol needed."
   },
   "index": {
     "permissions_missing_title": "Sunshine needs permissions",

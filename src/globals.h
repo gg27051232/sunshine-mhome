@@ -59,6 +59,7 @@ namespace mail {
   // Local mail
   MAIL(touch_port);  ///< Touch port.
   MAIL(idr);  ///< IDR.
+  MAIL(loss_stats);  ///< Client packet-loss report (count, interval ms) for adaptive bitrate.
   MAIL(invalidate_ref_frames);  ///< Invalidate ref frames.
   MAIL(gamepad_feedback);  ///< Gamepad feedback.
   MAIL(hdr);  ///< HDR.

@@ -527,7 +527,9 @@
     "virtual_display_mode_desc": "每次串流时虚拟屏与物理屏的组合方式。保存后下次连接生效。",
     "virtual_display_scale": "虚拟屏缩放",
     "virtual_display_scale_auto": "自动",
-    "virtual_display_scale_desc": "虚拟屏每次会话重建时应用的逻辑缩放（在 GNOME 设置里手动选的缩放不保留）。自动按串流宽度选档：≤1920→100%，1921–2559→125%，2560–3839→150%，≥3840→200%；175% 只作手动档。若 GNOME 不提供目标值，就近取支持的缩放。保存后下次连接生效。"
+    "virtual_display_scale_desc": "虚拟屏每次会话重建时应用的逻辑缩放（在 GNOME 设置里手动选的缩放不保留）。自动按串流宽度选档：≤1920→100%，1921–2559→125%，2560–3839→150%，≥3840→200%；175% 只作手动档。若 GNOME 不提供目标值，就近取支持的缩放。保存后下次连接生效。",
+    "adaptive_bitrate": "自适应码率（服务端 ABR）",
+    "adaptive_bitrate_desc": "串流中按客户端丢包反馈动态调整编码码率：拥塞时细档阶梯下降，稳定时缓慢回升，上限为客户端请求码率，下限 2 Mbps。标准 Moonlight 客户端即可，不需要私有协议。"
   },
   "index": {
     "permissions_missing_title": "Sunshine 需要权限",

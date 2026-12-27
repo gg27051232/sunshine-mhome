@@ -969,6 +969,7 @@ namespace config {
     },  // virtual_display
 
     0,  // max_bitrate
+    true,  // adaptive_bitrate
     0  // minimum_fps_target (0 = framerate)
   };
 
@@ -2053,6 +2054,7 @@ namespace config {
     string_f(vars, "virtual_display_client_profiles", video.vd.client_profiles);
 
     int_f(vars, "max_bitrate", video.max_bitrate);
+    bool_f(vars, "adaptive_bitrate", video.adaptive_bitrate);
     double_between_f(vars, "minimum_fps_target", video.minimum_fps_target, {0.0, 1000.0});
 
     path_f(vars, "pkey", nvhttp.pkey);
