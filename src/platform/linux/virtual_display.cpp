@@ -667,10 +667,10 @@ namespace {
     if (state.connection) {
       return state.connection;
     }
-    gerror_t error;
-    state.connection = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, &error.error);
+    gerror_t gerror;
+    state.connection = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, &gerror.error);
     if (!state.connection) {
-      VD_LOG(error) << "[vdisplay] Cannot connect to session bus: "sv << error.message();
+      VD_LOG(error) << "[vdisplay] Cannot connect to session bus: "sv << gerror.message();
     }
     return state.connection;
   }
@@ -693,10 +693,10 @@ namespace {
       }
       return {};
     }
-    gerror_t error;
-    GVariant *reply = g_dbus_connection_call_sync(connection, bus_name, object_path.c_str(), interface_name, method, parameters, nullptr, G_DBUS_CALL_FLAGS_NONE, timeout_ms, nullptr, &error.error);
+    gerror_t gerror;
+    GVariant *reply = g_dbus_connection_call_sync(connection, bus_name, object_path.c_str(), interface_name, method, parameters, nullptr, G_DBUS_CALL_FLAGS_NONE, timeout_ms, nullptr, &gerror.error);
     if (!reply) {
-      VD_LOG(error) << "[vdisplay] D-Bus call "sv << interface_name << "."sv << method << " failed: "sv << error.message();
+      VD_LOG(error) << "[vdisplay] D-Bus call "sv << interface_name << "."sv << method << " failed: "sv << gerror.message();
       return {};
     }
     return gvariant_t {reply};
