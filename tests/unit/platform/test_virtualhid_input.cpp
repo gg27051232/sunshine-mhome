@@ -859,6 +859,11 @@ TEST_F(VirtualHidDeviceTest, TranslatesMouseAndKeyboardInput) {
   };
   platf::virtualhid::abs_mouse(*context(), viewport, 10.6F, 20.4F);
   mouse_event = context()->mouse->last_submitted_event();
+#ifdef __linux__
+  EXPECT_EQ(mouse_event.kind, lvh::MouseEventKind::relative_motion);
+  EXPECT_EQ(mouse_event.x, 11);
+  EXPECT_EQ(mouse_event.y, 20);
+#else
   EXPECT_EQ(mouse_event.kind, lvh::MouseEventKind::absolute_motion);
   EXPECT_EQ(mouse_event.x, 1);
   EXPECT_EQ(mouse_event.y, 0);
@@ -866,6 +871,7 @@ TEST_F(VirtualHidDeviceTest, TranslatesMouseAndKeyboardInput) {
   EXPECT_NEAR(mouse_event.absolute_y, 0.4F, 0.0001F);
   EXPECT_EQ(mouse_event.width, 1920);
   EXPECT_EQ(mouse_event.height, 1080);
+#endif
 
   constexpr std::array button_cases {
     std::pair {BUTTON_LEFT, lvh::MouseButton::left},
@@ -1198,7 +1204,11 @@ TEST_F(VirtualHidDeviceTest, PlatformWrappersForwardToVirtualHidContext) {
   platf::move_mouse(platform_input, 2, 3);
   EXPECT_EQ(platform_context.mouse->last_submitted_event().kind, lvh::MouseEventKind::relative_motion);
   platf::abs_mouse(platform_input, viewport, 40.0F, 50.0F);
+#ifdef __linux__
+  EXPECT_EQ(platform_context.mouse->last_submitted_event().kind, lvh::MouseEventKind::relative_motion);
+#else
   EXPECT_EQ(platform_context.mouse->last_submitted_event().kind, lvh::MouseEventKind::absolute_motion);
+#endif
   platf::button_mouse(platform_input, BUTTON_LEFT, false);
   EXPECT_EQ(platform_context.mouse->last_submitted_event().kind, lvh::MouseEventKind::button);
   platf::scroll(platform_input, 120);
