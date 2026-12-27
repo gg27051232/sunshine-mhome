@@ -757,9 +757,18 @@ namespace pipewire {
         // Use DMA-BUF for VAAPI, or for CUDA when the display GPU is NVIDIA (pure NVIDIA system).
         // On hybrid GPU systems (Intel+NVIDIA), DMA-BUFs come from the Intel GPU and cannot
         // be imported into CUDA, so we fall back to memory buffers in that case.
-        bool use_dmabuf = n_dmabuf_infos > 0 && (mem_type == platf::mem_type_e::vaapi ||
-                                                 mem_type == platf::mem_type_e::vulkan ||
-                                                 (mem_type == platf::mem_type_e::cuda && display_is_nvidia));
+        // Virtual displays (Sunshine MHome Edition, exact_size_): Mutter
+        // allocates RecordVirtual buffers itself, and on NVIDIA the
+        // negotiated DMA-BUF layout (block-linear pitch, or LINEAR marked
+        // external-only) cannot be imported by the GL converter, which
+        // froze the stream in an encoder reinit loop with
+        // EGL_BAD_ACCESS. gnome-remote-desktop and other Mutter virtual
+        // display consumers use shared memory on NVIDIA for the same
+        // reason; virtual outputs have no scanout, so SHM frames do not
+        // freeze. Force memory buffers for virtual displays.
+        bool use_dmabuf = !exact_size_ && n_dmabuf_infos > 0 && (mem_type == platf::mem_type_e::vaapi ||
+                                                                 mem_type == platf::mem_type_e::vulkan ||
+                                                                 (mem_type == platf::mem_type_e::cuda && display_is_nvidia));
         // Explicit sync needs a consumer that reports when its reads of the DMA-BUF complete, which the
         // GL to CUDA converter does through egl::finish_reads(), and a PipeWire library that knows it.
         stream_data.sync.requested = use_dmabuf && mem_type == platf::mem_type_e::cuda && supports_sync_timeline(pw_get_library_version());
@@ -1251,21 +1260,10 @@ namespace pipewire {
         spa_pod_builder_prop(b, SPA_FORMAT_VIDEO_modifier, SPA_POD_PROP_FLAG_MANDATORY | SPA_POD_PROP_FLAG_DONT_FIXATE);
         spa_pod_builder_push_choice(b, &modifier_frame, SPA_CHOICE_Enum, 0);
 
-        if (exact_size_) {
-          // Virtual displays (Sunshine MHome Edition): Mutter allocates the
-          // RecordVirtual buffers itself. Offering the full EGL modifier
-          // list lets it pick a tiled modifier that NVIDIA EGL then refuses
-          // to import (EGL_BAD_ACCESS), freezing the stream in an encoder
-          // reinit loop. Linear buffers import reliably, so offer only
-          // DRM_FORMAT_MOD_LINEAR for virtual displays.
-          spa_pod_builder_long(b, 0);
-          spa_pod_builder_long(b, 0);
-        } else {
-          // Preferred value, we pick the first modifier be the preferred one
-          spa_pod_builder_long(b, modifiers[0]);
-          for (uint32_t i = 0; i < n_modifiers; i++) {
-            spa_pod_builder_long(b, modifiers[i]);
-          }
+        // Preferred value, we pick the first modifier be the preferred one
+        spa_pod_builder_long(b, modifiers[0]);
+        for (uint32_t i = 0; i < n_modifiers; i++) {
+          spa_pod_builder_long(b, modifiers[i]);
         }
 
         spa_pod_builder_pop(b, &modifier_frame);
