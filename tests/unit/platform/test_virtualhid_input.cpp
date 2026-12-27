@@ -962,10 +962,18 @@ TEST_F(VirtualHidDeviceTest, RetargetsAbsoluteMouseWhenStreamedViewportChanges) 
   const auto left_mouse_id = context()->mouse->device_id();
   EXPECT_NE(left_mouse_id, initial_mouse_id);
   auto mouse_event = context()->mouse->last_submitted_event();
+#ifdef __linux__
+  // First packet calibrates: slam to the desktop origin, then move by the
+  // exact target offset through the relative device.
+  EXPECT_EQ(mouse_event.kind, lvh::MouseEventKind::relative_motion);
+  EXPECT_EQ(mouse_event.x, 960);
+  EXPECT_EQ(mouse_event.y, 541);
+#else
   EXPECT_FLOAT_EQ(mouse_event.absolute_x, 959.75F);
   EXPECT_FLOAT_EQ(mouse_event.absolute_y, 540.5F);
   EXPECT_EQ(mouse_event.width, 1920);
   EXPECT_EQ(mouse_event.height, 1080);
+#endif
 
   platf::virtualhid::abs_mouse(*context(), left_viewport, -480.0F, 270.0F);
   EXPECT_EQ(context()->mouse->device_id(), left_mouse_id);
@@ -984,8 +992,14 @@ TEST_F(VirtualHidDeviceTest, RetargetsAbsoluteMouseWhenStreamedViewportChanges) 
   platf::virtualhid::abs_mouse(*context(), right_viewport, 960.0F, 540.0F);
   EXPECT_NE(context()->mouse->device_id(), left_mouse_id);
   mouse_event = context()->mouse->last_submitted_event();
+#ifdef __linux__
+  EXPECT_EQ(mouse_event.kind, lvh::MouseEventKind::relative_motion);
+  EXPECT_EQ(mouse_event.x, 2880);
+  EXPECT_EQ(mouse_event.y, 540);
+#else
   EXPECT_FLOAT_EQ(mouse_event.absolute_x, 960.0F);
   EXPECT_FLOAT_EQ(mouse_event.absolute_y, 540.0F);
+#endif
 }
 
 TEST_F(VirtualHidDeviceTest, RetargetsRelativeMouseWhenStreamedViewportChanges) {

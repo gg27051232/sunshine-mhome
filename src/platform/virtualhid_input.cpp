@@ -21,6 +21,9 @@
 
 // lib includes
 #include <lizardbyte/common/env.h>
+#ifdef __linux__
+  #include <gio/gio.h>
+#endif
 
 // local includes
 #include "src/config.h"
@@ -85,6 +88,61 @@ namespace platf::virtualhid {
         BOOST_LOG(warning) << operation << ": "sv << status.message();
       }
     }
+
+#ifdef __linux__
+    /**
+     * @brief Saved GNOME mouse acceleration profile while a stream is active.
+     * @return Reference to the saved profile, empty when not overridden.
+     */
+    std::optional<std::string> &saved_accel_profile() {
+      static std::optional<std::string> saved;
+      return saved;
+    }
+
+    /**
+     * @brief Switch GNOME pointer acceleration to flat for 1:1 relative motion.
+     *
+     * Absolute client packets are translated into relative deltas on Linux;
+     * the default adaptive acceleration profile amplifies those deltas, so
+     * the host pointer drifts away from the client cursor and eventually
+     * clamps at a screen edge. Flat profile makes deltas land 1:1. The
+     * previous profile is restored when the last stream stops.
+     */
+    void set_flat_pointer_accel() {
+      if (saved_accel_profile()) {
+        return;
+      }
+      g_autoptr(GSettings) settings = g_settings_new("org.gnome.desktop.peripherals.mouse");
+      if (!settings) {
+        return;
+      }
+      g_autofree gchar *current = g_settings_get_string(settings, "accel-profile");
+      if (!current || std::string_view {current} == "flat") {
+        return;
+      }
+      saved_accel_profile() = current;
+      if (g_settings_set_string(settings, "accel-profile", "flat")) {
+        BOOST_LOG(info) << "[vdisplay] GNOME pointer acceleration set to flat for streaming (was "sv << current << ")"sv;
+      } else {
+        saved_accel_profile().reset();
+      }
+    }
+
+    /**
+     * @brief Restore the GNOME pointer acceleration profile saved at stream start.
+     */
+    void restore_pointer_accel() {
+      auto &saved = saved_accel_profile();
+      if (!saved) {
+        return;
+      }
+      g_autoptr(GSettings) settings = g_settings_new("org.gnome.desktop.peripherals.mouse");
+      if (settings && g_settings_set_string(settings, "accel-profile", saved->c_str())) {
+        BOOST_LOG(info) << "[vdisplay] GNOME pointer acceleration restored to "sv << *saved;
+      }
+      saved.reset();
+    }
+#endif
 
     /**
      * @brief Forward one libvirtualhid diagnostic to Sunshine's logger.
@@ -523,6 +581,9 @@ namespace platf::virtualhid {
     if (active_streams == 0) {
       keyboard.reset();
       mouse.reset();
+#ifdef __linux__
+      restore_pointer_accel();
+#endif
     }
   }
 
@@ -553,6 +614,8 @@ namespace platf::virtualhid {
     abs_mouse_tracking = false;
     abs_mouse_remainder_x = 0.0F;
     abs_mouse_remainder_y = 0.0F;
+    abs_mouse_packets_since_calibration = 0;
+    abs_mouse_needs_calibration = true;
     mouse_desktop = desktop;
     mouse_viewport = viewport;
     if (active_streams == 0 || !config::input.mouse || !runtime || !runtime->capabilities().supports_mouse) {
@@ -568,6 +631,9 @@ namespace platf::virtualhid {
     auto created = runtime->create_mouse(options);
     if (created) {
       mouse = std::move(created.mouse);
+#ifdef __linux__
+      set_flat_pointer_accel();
+#endif
     } else {
       log_failure("create libvirtualhid mouse"sv, created.status);
     }
@@ -984,27 +1050,42 @@ namespace platf::virtualhid {
     // Mutter may bind the absolute uinput device to no output (or a stale
     // one) when it is created before the streamed virtual output exists,
     // which leaves the pointer unmoved even though packets arrive. The
-    // relative device has no output binding, so after one absolute warp
-    // attempt, translate absolute packets into relative motion on Linux.
-    if (context.abs_mouse_tracking) {
-      const float total_x = viewport_x - context.abs_mouse_last_x + context.abs_mouse_remainder_x;
-      const float total_y = viewport_y - context.abs_mouse_last_y + context.abs_mouse_remainder_y;
-      const auto delta_x = static_cast<std::int32_t>(total_x);
-      const auto delta_y = static_cast<std::int32_t>(total_y);
-      context.abs_mouse_remainder_x = total_x - static_cast<float>(delta_x);
-      context.abs_mouse_remainder_y = total_y - static_cast<float>(delta_y);
+    // relative device has no output binding, so translate absolute packets
+    // into relative motion on Linux. Relative translation alone leaves an
+    // unknown initial offset (and any drift from edge clamping), so
+    // calibrate: slam the pointer into the desktop origin corner with an
+    // oversized relative delta, then move by the exact target offset.
+    // Calibration runs on the first packet, before button presses (see
+    // button_mouse), and periodically to cancel accumulated drift.
+    ++context.abs_mouse_packets_since_calibration;
+    const bool calibrate = context.abs_mouse_needs_calibration || !context.abs_mouse_tracking ||
+                           context.abs_mouse_packets_since_calibration >= 600;
+    if (calibrate) {
+      const auto target_x = static_cast<std::int32_t>(std::lround(viewport_x)) + context.mouse_viewport.offset_x - context.mouse_desktop.offset_x;
+      const auto target_y = static_cast<std::int32_t>(std::lround(viewport_y)) + context.mouse_viewport.offset_y - context.mouse_desktop.offset_y;
+      log_failure("submit libvirtualhid pointer calibration slam"sv, context.mouse->move_relative(-30000, -30000));
+      log_failure("submit libvirtualhid pointer calibration move"sv, context.mouse->move_relative(target_x, target_y));
+      context.abs_mouse_tracking = true;
+      context.abs_mouse_needs_calibration = false;
+      context.abs_mouse_packets_since_calibration = 0;
       context.abs_mouse_last_x = viewport_x;
       context.abs_mouse_last_y = viewport_y;
-      if (delta_x != 0 || delta_y != 0) {
-        log_failure("submit libvirtualhid relative mouse movement from absolute packet"sv, context.mouse->move_relative(delta_x, delta_y));
-      }
+      context.abs_mouse_remainder_x = 0.0F;
+      context.abs_mouse_remainder_y = 0.0F;
       return;
     }
-    context.abs_mouse_tracking = true;
+    const float total_x = viewport_x - context.abs_mouse_last_x + context.abs_mouse_remainder_x;
+    const float total_y = viewport_y - context.abs_mouse_last_y + context.abs_mouse_remainder_y;
+    const auto delta_x = static_cast<std::int32_t>(total_x);
+    const auto delta_y = static_cast<std::int32_t>(total_y);
+    context.abs_mouse_remainder_x = total_x - static_cast<float>(delta_x);
+    context.abs_mouse_remainder_y = total_y - static_cast<float>(delta_y);
     context.abs_mouse_last_x = viewport_x;
     context.abs_mouse_last_y = viewport_y;
-    context.abs_mouse_remainder_x = 0.0F;
-    context.abs_mouse_remainder_y = 0.0F;
+    if (delta_x != 0 || delta_y != 0) {
+      log_failure("submit libvirtualhid relative mouse movement from absolute packet"sv, context.mouse->move_relative(delta_x, delta_y));
+    }
+    return;
 #endif
     log_failure(
       "submit libvirtualhid absolute mouse movement"sv,
@@ -1028,6 +1109,19 @@ namespace platf::virtualhid {
       if (button_log_count.fetch_add(1) < 20) {
         BOOST_LOG(info) << "[vdisplay] mouse button "sv << button << (release ? " release"sv : " press"sv);
       }
+#ifdef __linux__
+      // Recalibrate before a press so the click lands exactly on the client
+      // cursor even if relative translation drifted or clamped at an edge.
+      if (!release && context.abs_mouse_tracking) {
+        const auto target_x = static_cast<std::int32_t>(std::lround(context.abs_mouse_last_x)) + context.mouse_viewport.offset_x - context.mouse_desktop.offset_x;
+        const auto target_y = static_cast<std::int32_t>(std::lround(context.abs_mouse_last_y)) + context.mouse_viewport.offset_y - context.mouse_desktop.offset_y;
+        log_failure("submit libvirtualhid pointer calibration slam"sv, context.mouse->move_relative(-30000, -30000));
+        log_failure("submit libvirtualhid pointer calibration move"sv, context.mouse->move_relative(target_x, target_y));
+        context.abs_mouse_packets_since_calibration = 0;
+        context.abs_mouse_remainder_x = 0.0F;
+        context.abs_mouse_remainder_y = 0.0F;
+      }
+#endif
       log_failure("submit libvirtualhid mouse button"sv, context.mouse->button(*converted, !release));
     }
   }

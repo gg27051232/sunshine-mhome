@@ -82,6 +82,8 @@ namespace platf::virtualhid {
     float abs_mouse_last_y = 0.0F;  ///< Previous absolute Y coordinate in viewport space.
     float abs_mouse_remainder_x = 0.0F;  ///< Fractional relative-motion remainder carried between absolute packets.
     float abs_mouse_remainder_y = 0.0F;  ///< Fractional relative-motion remainder carried between absolute packets.
+    std::uint32_t abs_mouse_packets_since_calibration = 0;  ///< Absolute packets since the last pointer calibration on Linux.
+    bool abs_mouse_needs_calibration = true;  ///< Whether the next absolute packet must recalibrate the pointer on Linux.
     std::vector<std::shared_ptr<struct gamepad_context_t>> gamepads {static_cast<std::size_t>(MAX_GAMEPADS)};  ///< Virtual gamepad slots.
 
   private:

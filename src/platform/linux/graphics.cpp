@@ -780,9 +780,16 @@ namespace egl {
     };
 
     if (!rgb->xrgb8) {
-      BOOST_LOG(error) << "Couldn't import RGB Image: "sv << util::hex(eglGetError()).to_string_view();
+      // A display layout or scale change mid-stream can invalidate one
+      // frame's DMA-BUF import; drain the error and retry once so a single
+      // transient failure does not freeze the stream.
+      BOOST_LOG(warning) << "Couldn't import RGB Image: "sv << util::hex(eglGetError()).to_string_view() << ", retrying once"sv;
+      rgb->xrgb8 = eglCreateImage(egl_display, EGL_NO_CONTEXT, EGL_LINUX_DMA_BUF_EXT, nullptr, attribs.data());
+      if (!rgb->xrgb8) {
+        BOOST_LOG(error) << "Couldn't import RGB Image: "sv << util::hex(eglGetError()).to_string_view();
 
-      return std::nullopt;
+        return std::nullopt;
+      }
     }
 
     gl::ctx.BindTexture(GL_TEXTURE_2D, rgb->tex[0]);
