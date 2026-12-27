@@ -999,10 +999,47 @@ namespace platf::virtualhid {
     log_failure("submit libvirtualhid gamepad battery"sv, gamepad->adapter->set_battery(value));
   }
 
-  void move_mouse(input_context_t &context, int delta_x, int delta_y) {
-    if (context.mouse) {
-      log_failure("submit libvirtualhid mouse movement"sv, context.mouse->move_relative(delta_x, delta_y));
+  /**
+   * @brief Submit relative pointer motion, one axis per evdev frame on Linux.
+   *
+   * Mutter discards the vertical component of a diagonal relative-motion
+   * frame while the pointer rests against the top edge of the desktop
+   * (measured on GNOME 48.7: a single +578,+541 frame from the origin
+   * corner lands at 578,0, and repeated diagonal frames keep y pinned at
+   * 0, while the same motion split into an X-only frame followed by a
+   * Y-only frame lands exactly at 578,541). Pointer calibration slams the
+   * pointer into that corner before every absolute warp, so unsplit
+   * diagonal motion leaves the remote cursor stuck invisibly along the
+   * top edge. Splitting every relative submission into per-axis frames
+   * avoids the edge constraint entirely; other platforms keep the single
+   * combined submission.
+   *
+   * @param context Input context owning the mouse.
+   * @param delta_x Horizontal relative delta.
+   * @param delta_y Vertical relative delta.
+   * @param operation Diagnostic label for submission failures.
+   */
+  void move_relative_split(input_context_t &context, std::int32_t delta_x, std::int32_t delta_y, std::string_view operation) {
+    if (!context.mouse) {
+      return;
     }
+#ifdef __linux__
+    if (delta_x != 0) {
+      log_failure(operation, context.mouse->move_relative(delta_x, 0));
+    }
+    if (delta_y != 0) {
+      log_failure(operation, context.mouse->move_relative(0, delta_y));
+    }
+    if (delta_x == 0 && delta_y == 0) {
+      log_failure(operation, context.mouse->move_relative(0, 0));
+    }
+#else
+    log_failure(operation, context.mouse->move_relative(delta_x, delta_y));
+#endif
+  }
+
+  void move_mouse(input_context_t &context, int delta_x, int delta_y) {
+    move_relative_split(context, delta_x, delta_y, "submit libvirtualhid mouse movement"sv);
   }
 
   void move_mouse(input_context_t &context, const touch_port_t &touch_port, int delta_x, int delta_y) {
@@ -1063,8 +1100,9 @@ namespace platf::virtualhid {
     if (calibrate) {
       const auto target_x = static_cast<std::int32_t>(std::lround(viewport_x)) + context.mouse_viewport.offset_x - context.mouse_desktop.offset_x;
       const auto target_y = static_cast<std::int32_t>(std::lround(viewport_y)) + context.mouse_viewport.offset_y - context.mouse_desktop.offset_y;
-      log_failure("submit libvirtualhid pointer calibration slam"sv, context.mouse->move_relative(-30000, -30000));
-      log_failure("submit libvirtualhid pointer calibration move"sv, context.mouse->move_relative(target_x, target_y));
+      BOOST_LOG(info) << "[vdisplay] pointer calibration to "sv << target_x << ","sv << target_y;
+      move_relative_split(context, -30000, -30000, "submit libvirtualhid pointer calibration slam"sv);
+      move_relative_split(context, target_x, target_y, "submit libvirtualhid pointer calibration move"sv);
       context.abs_mouse_tracking = true;
       context.abs_mouse_needs_calibration = false;
       context.abs_mouse_packets_since_calibration = 0;
@@ -1083,7 +1121,7 @@ namespace platf::virtualhid {
     context.abs_mouse_last_x = viewport_x;
     context.abs_mouse_last_y = viewport_y;
     if (delta_x != 0 || delta_y != 0) {
-      log_failure("submit libvirtualhid relative mouse movement from absolute packet"sv, context.mouse->move_relative(delta_x, delta_y));
+      move_relative_split(context, delta_x, delta_y, "submit libvirtualhid relative mouse movement from absolute packet"sv);
     }
     return;
 #endif
@@ -1115,8 +1153,9 @@ namespace platf::virtualhid {
       if (!release && context.abs_mouse_tracking) {
         const auto target_x = static_cast<std::int32_t>(std::lround(context.abs_mouse_last_x)) + context.mouse_viewport.offset_x - context.mouse_desktop.offset_x;
         const auto target_y = static_cast<std::int32_t>(std::lround(context.abs_mouse_last_y)) + context.mouse_viewport.offset_y - context.mouse_desktop.offset_y;
-        log_failure("submit libvirtualhid pointer calibration slam"sv, context.mouse->move_relative(-30000, -30000));
-        log_failure("submit libvirtualhid pointer calibration move"sv, context.mouse->move_relative(target_x, target_y));
+        BOOST_LOG(info) << "[vdisplay] pointer calibration before button to "sv << target_x << ","sv << target_y;
+        move_relative_split(context, -30000, -30000, "submit libvirtualhid pointer calibration slam"sv);
+        move_relative_split(context, target_x, target_y, "submit libvirtualhid pointer calibration move"sv);
         context.abs_mouse_packets_since_calibration = 0;
         context.abs_mouse_remainder_x = 0.0F;
         context.abs_mouse_remainder_y = 0.0F;

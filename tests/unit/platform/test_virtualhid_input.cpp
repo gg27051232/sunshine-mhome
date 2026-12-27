@@ -843,11 +843,22 @@ TEST_F(VirtualHidDeviceTest, PreservesAuxiliaryGamepadStateAcrossControlUpdates)
 }
 
 TEST_F(VirtualHidDeviceTest, TranslatesMouseAndKeyboardInput) {
+  const auto move_submit_count = context()->mouse->submit_count();
   platf::virtualhid::move_mouse(*context(), -4, 7);
   auto mouse_event = context()->mouse->last_submitted_event();
   EXPECT_EQ(mouse_event.kind, lvh::MouseEventKind::relative_motion);
+#ifdef __linux__
+  // Diagonal motion is split into per-axis frames on Linux so Mutter does
+  // not discard the vertical component at the top desktop edge; the last
+  // frame carries only the Y delta.
+  EXPECT_EQ(context()->mouse->submit_count(), move_submit_count + 2);
+  EXPECT_EQ(mouse_event.x, 0);
+  EXPECT_EQ(mouse_event.y, 7);
+#else
+  EXPECT_EQ(context()->mouse->submit_count(), move_submit_count + 1);
   EXPECT_EQ(mouse_event.x, -4);
   EXPECT_EQ(mouse_event.y, 7);
+#endif
 
   const platf::touch_port_t viewport {
     .offset_x = 10,
@@ -860,8 +871,10 @@ TEST_F(VirtualHidDeviceTest, TranslatesMouseAndKeyboardInput) {
   platf::virtualhid::abs_mouse(*context(), viewport, 10.6F, 20.4F);
   mouse_event = context()->mouse->last_submitted_event();
 #ifdef __linux__
+  // Calibration slam and target move are each split per axis; the final
+  // frame is the target Y offset (20) after the X frame (11).
   EXPECT_EQ(mouse_event.kind, lvh::MouseEventKind::relative_motion);
-  EXPECT_EQ(mouse_event.x, 11);
+  EXPECT_EQ(mouse_event.x, 0);
   EXPECT_EQ(mouse_event.y, 20);
 #else
   EXPECT_EQ(mouse_event.kind, lvh::MouseEventKind::absolute_motion);
@@ -970,9 +983,10 @@ TEST_F(VirtualHidDeviceTest, RetargetsAbsoluteMouseWhenStreamedViewportChanges) 
   auto mouse_event = context()->mouse->last_submitted_event();
 #ifdef __linux__
   // First packet calibrates: slam to the desktop origin, then move by the
-  // exact target offset through the relative device.
+  // exact target offset through the relative device, split per axis so the
+  // final frame is the target Y offset (541) after the X frame (960).
   EXPECT_EQ(mouse_event.kind, lvh::MouseEventKind::relative_motion);
-  EXPECT_EQ(mouse_event.x, 960);
+  EXPECT_EQ(mouse_event.x, 0);
   EXPECT_EQ(mouse_event.y, 541);
 #else
   EXPECT_FLOAT_EQ(mouse_event.absolute_x, 959.75F);
@@ -989,7 +1003,7 @@ TEST_F(VirtualHidDeviceTest, RetargetsAbsoluteMouseWhenStreamedViewportChanges) 
   // the pointer under Mutter.
   mouse_event = context()->mouse->last_submitted_event();
   EXPECT_EQ(mouse_event.kind, lvh::MouseEventKind::relative_motion);
-  EXPECT_EQ(mouse_event.x, 480);
+  EXPECT_EQ(mouse_event.x, 0);
   EXPECT_EQ(mouse_event.y, -270);
 #endif
 
@@ -1000,7 +1014,7 @@ TEST_F(VirtualHidDeviceTest, RetargetsAbsoluteMouseWhenStreamedViewportChanges) 
   mouse_event = context()->mouse->last_submitted_event();
 #ifdef __linux__
   EXPECT_EQ(mouse_event.kind, lvh::MouseEventKind::relative_motion);
-  EXPECT_EQ(mouse_event.x, 2880);
+  EXPECT_EQ(mouse_event.x, 0);
   EXPECT_EQ(mouse_event.y, 540);
 #else
   EXPECT_FLOAT_EQ(mouse_event.absolute_x, 960.0F);
@@ -1026,7 +1040,11 @@ TEST_F(VirtualHidDeviceTest, RetargetsRelativeMouseWhenStreamedViewportChanges) 
   EXPECT_NE(left_mouse_id, initial_mouse_id);
   auto mouse_event = context()->mouse->last_submitted_event();
   EXPECT_EQ(mouse_event.kind, lvh::MouseEventKind::relative_motion);
+#ifdef __linux__
+  EXPECT_EQ(mouse_event.x, 0);
+#else
   EXPECT_EQ(mouse_event.x, 12);
+#endif
   EXPECT_EQ(mouse_event.y, -7);
 
   platf::virtualhid::move_mouse(*context(), left_viewport, 3, 4);
@@ -1038,7 +1056,11 @@ TEST_F(VirtualHidDeviceTest, RetargetsRelativeMouseWhenStreamedViewportChanges) 
   EXPECT_NE(context()->mouse->device_id(), left_mouse_id);
   mouse_event = context()->mouse->last_submitted_event();
   EXPECT_EQ(mouse_event.kind, lvh::MouseEventKind::relative_motion);
+#ifdef __linux__
+  EXPECT_EQ(mouse_event.x, 0);
+#else
   EXPECT_EQ(mouse_event.x, -5);
+#endif
   EXPECT_EQ(mouse_event.y, 9);
 }
 
