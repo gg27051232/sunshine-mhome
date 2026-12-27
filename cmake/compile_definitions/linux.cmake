@@ -278,6 +278,11 @@ if(GIO_FOUND)
     list(APPEND PLATFORM_LIBRARIES ${GIO_LIBRARIES})
 endif()
 
+# Virtual display (Sunshine MHome Edition): Mutter D-Bus via GIO, always built on Linux
+list(APPEND PLATFORM_TARGET_FILES
+        "${CMAKE_SOURCE_DIR}/src/platform/linux/virtual_display.cpp"
+        "${CMAKE_SOURCE_DIR}/src/platform/linux/virtual_display.h")
+
 # Pipewire
 if(${SUNSHINE_ENABLE_KWIN} OR ${SUNSHINE_ENABLE_PORTAL})
     pkg_check_modules(PIPEWIRE libpipewire-0.3 REQUIRED)
@@ -289,6 +294,14 @@ if(PIPEWIRE_FOUND)
     list(APPEND PLATFORM_LIBRARIES ${PIPEWIRE_LIBRARIES})
     list(APPEND PLATFORM_TARGET_FILES
             "${CMAKE_SOURCE_DIR}/src/platform/linux/pipewire.cpp")
+endif()
+
+# Virtual display capture backend: feeds the virtual monitor's PipeWire node
+# into the shared pipewire.cpp consumer layer
+if(PIPEWIRE_FOUND)
+    add_compile_definitions(SUNSHINE_BUILD_VDISPLAY)
+    list(APPEND PLATFORM_TARGET_FILES
+            "${CMAKE_SOURCE_DIR}/src/platform/linux/vdisplaygrab.cpp")
 endif()
 
 # XDG portal

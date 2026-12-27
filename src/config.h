@@ -234,6 +234,66 @@ namespace config {
 
     dd_t dd;  ///< Display-device integration settings.
 
+    /**
+     * @brief Virtual display settings (Sunshine MHome Edition, Linux/GNOME).
+     *
+     * Mirrors docs/ARCHITECTURE.md section 4. The platform module translates
+     * these values into its own configuration type; mode `off` keeps upstream
+     * behaviour exactly.
+     */
+    struct vd_t {
+      /**
+       * @brief Virtual display operating mode.
+       */
+      enum class mode_e {
+        off,  ///< Virtual display disabled.
+        headless,  ///< Virtual display takes over, physical displays disabled.
+        dual  ///< Virtual display added next to physical displays.
+      };
+
+      /**
+       * @brief Virtual display resolution strategy.
+       */
+      enum class resolution_e {
+        client,  ///< Follow the client's requested resolution.
+        manual  ///< Use the manually configured resolution.
+      };
+
+      /**
+       * @brief Virtual display refresh-rate strategy.
+       */
+      enum class refresh_rate_e {
+        client,  ///< Follow the client's requested frame rate.
+        manual,  ///< Use the manually configured refresh rate.
+        cap  ///< Follow the client up to a configured maximum.
+      };
+
+      /**
+       * @brief Virtual display placement in dual mode.
+       */
+      enum class position_e {
+        right,  ///< Right of the physical desktop.
+        left,  ///< Left of the physical desktop.
+        above,  ///< Above the physical desktop.
+        below  ///< Below the physical desktop.
+      };
+
+      mode_e mode;  ///< Operating mode.
+      resolution_e resolution;  ///< Resolution strategy.
+      std::string manual_resolution;  ///< Manual resolution as "WIDTHxHEIGHT".
+      refresh_rate_e refresh_rate;  ///< Refresh-rate strategy.
+      int manual_refresh_rate;  ///< Manual refresh rate in Hz.
+      int max_refresh_rate;  ///< Refresh-rate cap in Hz, 0 means unlimited.
+      double scale;  ///< Virtual display logical scale.
+      position_e position;  ///< Placement in dual mode.
+      bool restore_on_disconnect;  ///< Restore the original layout on disconnect.
+      std::chrono::milliseconds restore_delay;  ///< Delay before restoring the layout.
+      bool watchdog;  ///< Guard the session with the independent watchdog.
+      std::string client_profiles;  ///< Per-client overrides: "unique_id:mode:WIDTHxHEIGHT@FPS" entries separated by ';'.
+    };
+
+    vd_t vd;  ///< Virtual display settings.
+
     int max_bitrate;  ///< Maximum bitrate ceiling in kbps for bitrate requested from the client.
     double minimum_fps_target;  ///< Lowest framerate that will be used when streaming. Range 0-1000, 0 = half of client's requested framerate.
   };

@@ -69,6 +69,7 @@
 #include "src/platform/common.h"
 #include "src/platform/permissions.h"
 #include "vaapi.h"
+#include "virtual_display.h"
 
 #ifdef SUNSHINE_BUILD_X11
   #include "x11grab.h"
@@ -1272,6 +1273,11 @@ namespace platf {
   }
 #endif
 
+#ifdef SUNSHINE_BUILD_VDISPLAY
+  std::vector<std::string> vdisplay_display_names();
+  std::shared_ptr<display_t> vdisplay_display(mem_type_e hwdevice_type, const std::string &display_name, const video::config_t &config);
+#endif
+
 #ifdef SUNSHINE_BUILD_PORTAL
   std::vector<std::string> portal_display_names(bool allow_start_timeout);
   std::shared_ptr<display_t> portal_display(mem_type_e hwdevice_type, const std::string &display_name, const video::config_t &config);
@@ -1463,6 +1469,13 @@ namespace platf {
   }
 
   std::vector<std::string> display_names([[maybe_unused]] mem_type_e hwdevice_type) {
+#ifdef SUNSHINE_BUILD_VDISPLAY
+    // An active virtual display session forces the vdisplay backend,
+    // bypassing the automatic capture probing order.
+    if (virtual_display::is_active()) {
+      return cache_outputs(vdisplay_display_names());
+    }
+#endif
     choose_kms_capture_if_none();
 #ifdef SUNSHINE_BUILD_CUDA
     // display using NvFBC only supports mem_type_e::cuda
@@ -1517,6 +1530,12 @@ namespace platf {
   }
 
   std::shared_ptr<display_t> display(mem_type_e hwdevice_type, const std::string &display_name, const video::config_t &config) {
+#ifdef SUNSHINE_BUILD_VDISPLAY
+    if (virtual_display::is_active()) {
+      BOOST_LOG(info) << "Screencasting with virtual display"sv;
+      return vdisplay_display(hwdevice_type, display_name, config);
+    }
+#endif
     if (!choose_kms_capture_if_none() && kms_retry_allowed()) {
       // Nothing to capture yet: keep the privileges dropped below, which KMS needs once a display is lit.
       return nullptr;

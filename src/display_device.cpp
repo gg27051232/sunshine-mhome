@@ -9,11 +9,13 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdint>
+#include <cstdlib>
 #include <format>
 #include <mutex>
 #include <optional>
 #include <regex>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 // lib includes
@@ -34,6 +36,10 @@
   #include <display_device/windows/settings_manager.h>
   #include <display_device/windows/win_api_layer.h>
   #include <display_device/windows/win_display_device.h>
+#endif
+
+#ifdef __linux__
+  #include "platform/linux/virtual_display.h"
 #endif
 
 #ifdef __APPLE__
@@ -733,6 +739,110 @@ namespace display_device {
     }
 #endif
 
+
+#ifdef __linux__
+    /**
+     * @brief Translate user configuration into virtual display module configuration.
+     * @param video_config User's video related configuration.
+     * @param session Session information, for per-client profile overrides.
+     * @return Module configuration with any matching client profile applied.
+     */
+    virtual_display::config_t make_virtual_display_config(const config::video_t &video_config, const rtsp_stream::launch_session_t *session) {
+      const auto &vd = video_config.vd;
+      virtual_display::config_t config;
+      switch (vd.mode) {
+        case config::video_t::vd_t::mode_e::headless:
+          config.mode = virtual_display::mode_e::headless;
+          break;
+        case config::video_t::vd_t::mode_e::dual:
+          config.mode = virtual_display::mode_e::dual;
+          break;
+        case config::video_t::vd_t::mode_e::off:
+          config.mode = virtual_display::mode_e::off;
+          break;
+      }
+      config.resolution_policy = vd.resolution == config::video_t::vd_t::resolution_e::manual ? virtual_display::resolution_policy_e::fixed : virtual_display::resolution_policy_e::follow_client;
+      if (const auto separator = vd.manual_resolution.find('x'); separator != std::string::npos) {
+        config.fixed_width = std::atoi(vd.manual_resolution.substr(0, separator).c_str());
+        config.fixed_height = std::atoi(vd.manual_resolution.substr(separator + 1).c_str());
+      }
+      switch (vd.refresh_rate) {
+        case config::video_t::vd_t::refresh_rate_e::manual:
+          config.refresh_policy = virtual_display::refresh_policy_e::fixed;
+          break;
+        case config::video_t::vd_t::refresh_rate_e::cap:
+          config.refresh_policy = virtual_display::refresh_policy_e::cap;
+          break;
+        case config::video_t::vd_t::refresh_rate_e::client:
+          config.refresh_policy = virtual_display::refresh_policy_e::follow_client;
+          break;
+      }
+      config.fixed_refresh_hz = vd.manual_refresh_rate;
+      config.max_refresh_hz = vd.max_refresh_rate;
+      config.scale = vd.scale;
+      switch (vd.position) {
+        case config::video_t::vd_t::position_e::left:
+          config.position = virtual_display::position_e::left;
+          break;
+        case config::video_t::vd_t::position_e::above:
+          config.position = virtual_display::position_e::above;
+          break;
+        case config::video_t::vd_t::position_e::below:
+          config.position = virtual_display::position_e::below;
+          break;
+        case config::video_t::vd_t::position_e::right:
+          config.position = virtual_display::position_e::right;
+          break;
+      }
+      config.restore_on_disconnect = vd.restore_on_disconnect;
+      config.restore_delay = vd.restore_delay;
+      config.watchdog = vd.watchdog;
+
+      // Per-client profiles: "unique_id:mode:WIDTHxHEIGHT@FPS" entries separated
+      // by ';'. Parse failures fall back to the global configuration.
+      if (session && !vd.client_profiles.empty()) {
+        std::size_t start = 0;
+        while (start < vd.client_profiles.size()) {
+          const auto end = vd.client_profiles.find(';', start);
+          const auto entry = vd.client_profiles.substr(start, end == std::string::npos ? std::string::npos : end - start);
+          start = end == std::string::npos ? vd.client_profiles.size() : end + 1;
+          const auto first = entry.find(':');
+          const auto second = first == std::string::npos ? std::string::npos : entry.find(':', first + 1);
+          if (second == std::string::npos || entry.substr(0, first) != session->unique_id) {
+            continue;
+          }
+          const auto profile_mode = entry.substr(first + 1, second - first - 1);
+          if (profile_mode == "headless") {
+            config.mode = virtual_display::mode_e::headless;
+          } else if (profile_mode == "dual") {
+            config.mode = virtual_display::mode_e::dual;
+          } else if (profile_mode == "off") {
+            config.mode = virtual_display::mode_e::off;
+          }
+          const auto geometry = entry.substr(second + 1);
+          const auto x_separator = geometry.find('x');
+          const auto at_separator = geometry.find('@');
+          if (x_separator != std::string::npos) {
+            config.fixed_width = std::atoi(geometry.substr(0, x_separator).c_str());
+            config.fixed_height = std::atoi(geometry.substr(x_separator + 1, at_separator == std::string::npos ? std::string::npos : at_separator - x_separator - 1).c_str());
+            if (config.fixed_width > 0 && config.fixed_height > 0) {
+              config.resolution_policy = virtual_display::resolution_policy_e::fixed;
+            }
+          }
+          if (at_separator != std::string::npos) {
+            config.fixed_refresh_hz = std::atoi(geometry.substr(at_separator + 1).c_str());
+            if (config.fixed_refresh_hz > 0) {
+              config.refresh_policy = virtual_display::refresh_policy_e::fixed;
+            }
+          }
+          BOOST_LOG(info) << "Applied virtual display client profile for " << session->client_name;
+          break;
+        }
+      }
+      return config;
+    }
+#endif
+
     /**
      * @brief Construct a settings manager interface to manage display device settings.
      * @param persistence_filepath File location for saving persistent state.
@@ -892,6 +1002,12 @@ namespace display_device {
       revert_configuration_unlocked(revert_option_e::try_indefinitely);
     }
 
+#ifdef __linux__
+    // Recover any virtual display layout left over from a previous run before
+    // accepting sessions; the state file sits next to the upstream one.
+    virtual_display::init(persistence_filepath.parent_path() / "virtual_display.state", make_virtual_display_config(video_config, nullptr));
+#endif
+
     class deinit_t: public platf::deinit_t {
     public:
       ~deinit_t() override {
@@ -902,6 +1018,9 @@ namespace display_device {
           // we definitely don't want this to happen in destructor. Especially in the
           // deinit_t where the outcome does not really matter.
           revert_configuration_unlocked(revert_option_e::try_once);
+#ifdef __linux__
+          virtual_display::revert();
+#endif
         } catch (std::exception &err) {
           BOOST_LOG(fatal) << err.what();
         }
@@ -952,6 +1071,22 @@ namespace display_device {
   }
 
   void configure_display(const config::video_t &video_config, const rtsp_stream::launch_session_t &session) {
+#ifdef __linux__
+    if (const auto vd_config = make_virtual_display_config(video_config, &session); vd_config.mode != virtual_display::mode_e::off) {
+      // Synchronous with timeout: the virtual monitor and its PipeWire node
+      // must exist before capture probing (see docs/ARCHITECTURE.md section 2.2).
+      virtual_display::client_request_t client;
+      client.width = session.width;
+      client.height = session.height;
+      client.fps = session.fps;
+      client.unique_id = session.unique_id;
+      client.client_name = session.client_name;
+      if (!virtual_display::apply(vd_config, client)) {
+        BOOST_LOG(error) << "Virtual display setup failed; falling back to physical display capture.";
+      }
+      return;
+    }
+#endif
     const auto result {parse_configuration(video_config, session)};
     if (const auto *parsed_config {std::get_if<SingleDisplayConfiguration>(&result)}; parsed_config) {
       configure_display(*parsed_config);
@@ -1001,6 +1136,19 @@ namespace display_device {
   }
 
   void revert_configuration() {
+#ifdef __linux__
+    if (virtual_display::is_active()) {
+      if (!config::video.vd.restore_on_disconnect) {
+        BOOST_LOG(info) << "Keeping virtual display for reconnect (virtual_display_restore_on_disconnect is off).";
+        return;
+      }
+      if (const auto delay = config::video.vd.restore_delay; delay > std::chrono::milliseconds::zero()) {
+        std::this_thread::sleep_for(delay);
+      }
+      virtual_display::revert();
+      return;
+    }
+#endif
     std::lock_guard lock {DD_DATA.mutex};
     revert_configuration_unlocked(revert_option_e::try_indefinitely_with_delay);
   }

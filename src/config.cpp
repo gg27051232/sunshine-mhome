@@ -35,6 +35,13 @@
 
 #ifdef _WIN32
   #include <shellapi.h>
+#else
+  // platform includes
+  #include <arpa/inet.h>
+  #include <ifaddrs.h>
+  #include <net/if.h>
+  #include <netinet/in.h>
+  #include <sys/socket.h>
 #endif
 
 #if defined(_WIN32) && !defined(DOXYGEN)
@@ -706,6 +713,110 @@ namespace config {
     }
   }  // namespace dd
 
+
+  namespace {
+    /**
+     * @brief Enumerate this host's non-loopback IPv4 interface addresses.
+     *
+     * Used to allow Web UI access from LAN and Tailscale (100.64.0.0/10)
+     * addresses without manual CSRF origin configuration. The Web UI still
+     * requires login authentication; this only widens the CSRF origin list to
+     * addresses the host itself owns.
+     *
+     * @return Deduplicated IPv4 address strings, empty on unsupported platforms.
+     */
+    std::vector<std::string> local_ipv4_addresses() {
+      std::vector<std::string> addresses;
+#ifndef _WIN32
+      ifaddrs *interfaces = nullptr;
+      if (getifaddrs(&interfaces) != 0) {
+        return addresses;
+      }
+      for (auto *interface = interfaces; interface; interface = interface->ifa_next) {
+        if (!interface->ifa_addr || interface->ifa_addr->sa_family != AF_INET) {
+          continue;
+        }
+        if (!(interface->ifa_flags & IFF_UP) || (interface->ifa_flags & IFF_LOOPBACK)) {
+          continue;
+        }
+        const auto *sin = reinterpret_cast<const sockaddr_in *>(interface->ifa_addr);
+        char buffer[INET_ADDRSTRLEN] = {};
+        if (!inet_ntop(AF_INET, &sin->sin_addr, buffer, sizeof(buffer))) {
+          continue;
+        }
+        if (std::find(addresses.begin(), addresses.end(), buffer) == addresses.end()) {
+          addresses.emplace_back(buffer);
+        }
+      }
+      freeifaddrs(interfaces);
+#endif
+      return addresses;
+    }
+  }  // namespace
+
+  namespace vd {
+    /**
+     * @brief Parse virtual display mode from configuration text.
+     *
+     * @param value Configuration text from the virtual display mode setting.
+     * @return Parsed enum value, or off when the text is unknown.
+     */
+    video_t::vd_t::mode_e mode_from_view(const std::string_view value) {
+      if (value == "headless"sv) {
+        return video_t::vd_t::mode_e::headless;
+      }
+      if (value == "dual"sv) {
+        return video_t::vd_t::mode_e::dual;
+      }
+      return video_t::vd_t::mode_e::off;
+    }
+
+    /**
+     * @brief Parse virtual display resolution strategy from configuration text.
+     *
+     * @param value Configuration text from the virtual display resolution setting.
+     * @return Parsed enum value, or client when the text is unknown.
+     */
+    video_t::vd_t::resolution_e resolution_from_view(const std::string_view value) {
+      return value == "manual"sv ? video_t::vd_t::resolution_e::manual : video_t::vd_t::resolution_e::client;
+    }
+
+    /**
+     * @brief Parse virtual display refresh-rate strategy from configuration text.
+     *
+     * @param value Configuration text from the virtual display refresh-rate setting.
+     * @return Parsed enum value, or client when the text is unknown.
+     */
+    video_t::vd_t::refresh_rate_e refresh_rate_from_view(const std::string_view value) {
+      if (value == "manual"sv) {
+        return video_t::vd_t::refresh_rate_e::manual;
+      }
+      if (value == "cap"sv) {
+        return video_t::vd_t::refresh_rate_e::cap;
+      }
+      return video_t::vd_t::refresh_rate_e::client;
+    }
+
+    /**
+     * @brief Parse virtual display placement from configuration text.
+     *
+     * @param value Configuration text from the virtual display position setting.
+     * @return Parsed enum value, or right when the text is unknown.
+     */
+    video_t::vd_t::position_e position_from_view(const std::string_view value) {
+      if (value == "left"sv) {
+        return video_t::vd_t::position_e::left;
+      }
+      if (value == "above"sv) {
+        return video_t::vd_t::position_e::above;
+      }
+      if (value == "below"sv) {
+        return video_t::vd_t::position_e::below;
+      }
+      return video_t::vd_t::position_e::right;
+    }
+  }  // namespace vd
+
   /**
    * @brief Default video configuration values used before file and CLI overrides.
    */
@@ -794,6 +905,21 @@ namespace config {
       {},  // mode_remapping
       {}  // wa
     },  // display_device
+
+    {
+      video_t::vd_t::mode_e::off,  // mode
+      video_t::vd_t::resolution_e::client,  // resolution
+      {},  // manual_resolution
+      video_t::vd_t::refresh_rate_e::client,  // refresh_rate
+      0,  // manual_refresh_rate
+      0,  // max_refresh_rate
+      1.0,  // scale
+      video_t::vd_t::position_e::right,  // position
+      true,  // restore_on_disconnect
+      std::chrono::milliseconds {0},  // restore_delay
+      true,  // watchdog
+      {}  // client_profiles
+    },  // virtual_display
 
     0,  // max_bitrate
     0  // minimum_fps_target (0 = framerate)
@@ -1859,6 +1985,25 @@ namespace config {
       video.dd.wa.hdr_toggle_delay = std::chrono::milliseconds {value};
     }
 
+    generic_f(vars, "virtual_display_mode", video.vd.mode, vd::mode_from_view);
+    generic_f(vars, "virtual_display_resolution", video.vd.resolution, vd::resolution_from_view);
+    string_f(vars, "virtual_display_manual_resolution", video.vd.manual_resolution);
+    generic_f(vars, "virtual_display_refresh_rate", video.vd.refresh_rate, vd::refresh_rate_from_view);
+    int_between_f(vars, "virtual_display_manual_refresh_rate", video.vd.manual_refresh_rate, {0, 240});
+    int_between_f(vars, "virtual_display_max_refresh_rate", video.vd.max_refresh_rate, {0, 240});
+    double_between_f(vars, "virtual_display_scale", video.vd.scale, {0.5, 3.0});
+    generic_f(vars, "virtual_display_position", video.vd.position, vd::position_from_view);
+    bool_f(vars, "virtual_display_restore_on_disconnect", video.vd.restore_on_disconnect);
+    {
+      int value = -1;
+      int_between_f(vars, "virtual_display_restore_delay", value, {0, std::numeric_limits<int>::max()});
+      if (value >= 0) {
+        video.vd.restore_delay = std::chrono::milliseconds {value};
+      }
+    }
+    bool_f(vars, "virtual_display_watchdog", video.vd.watchdog);
+    string_f(vars, "virtual_display_client_profiles", video.vd.client_profiles);
+
     int_f(vars, "max_bitrate", video.max_bitrate);
     double_between_f(vars, "minimum_fps_target", video.minimum_fps_target, {0.0, 1000.0});
 
@@ -2025,6 +2170,15 @@ namespace config {
     sunshine.csrf_allowed_origins.push_back(std::format("https://localhost:{}", web_ui_port));
     sunshine.csrf_allowed_origins.push_back(std::format("https://127.0.0.1:{}", web_ui_port));
     sunshine.csrf_allowed_origins.push_back(std::format("https://[::1]:{}", web_ui_port));
+
+    // Allow the Web UI from this host's own LAN/Tailscale addresses so the
+    // settings page works when the user is not on the same network segment
+    // as the machine. User-configured origins above are preserved.
+    for (const auto &address : local_ipv4_addresses()) {
+      sunshine.csrf_allowed_origins.push_back(std::format("https://{}", address));
+      sunshine.csrf_allowed_origins.push_back(std::format("https://{}:{}", address, web_ui_port));
+      BOOST_LOG(info) << "Web UI reachable at https://"sv << address << ":"sv << web_ui_port << " (CSRF origin allowed)"sv;
+    }
 
     string_restricted_f(vars, "address_family", sunshine.address_family, {"ipv4"sv, "both"sv});
     string_f(vars, "bind_address", sunshine.bind_address);
