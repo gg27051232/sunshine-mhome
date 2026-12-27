@@ -43,10 +43,15 @@ if(NOT Boost_FOUND)
     CPMGetPackage(Boost)
     set(CPM_BOOST_USED TRUE)
 
-    if(CMAKE_VERSION VERSION_GREATER_EQUAL "3.25.0")
-        add_subdirectory(${Boost_SOURCE_DIR} ${Boost_BINARY_DIR} SYSTEM)
-    else()
-        add_subdirectory(${Boost_SOURCE_DIR} ${Boost_BINARY_DIR})
+    # CPMGetPackage already adds the subdirectory when the package is
+    # resolved from a local CPM_Boost_SOURCE; adding it again with the
+    # same binary directory is a CMake error in that case.
+    if(NOT TARGET Boost::headers)
+        if(CMAKE_VERSION VERSION_GREATER_EQUAL "3.25.0")
+            add_subdirectory(${Boost_SOURCE_DIR} ${Boost_BINARY_DIR} SYSTEM)
+        else()
+            add_subdirectory(${Boost_SOURCE_DIR} ${Boost_BINARY_DIR})
+        endif()
     endif()
 
     set(Boost_FOUND TRUE)  # cmake-lint: disable=C0103
