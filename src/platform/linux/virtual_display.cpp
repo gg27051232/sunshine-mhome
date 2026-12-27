@@ -8,6 +8,7 @@
 // standard includes
 #include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <cerrno>
 #include <cmath>
 #include <cstdio>
@@ -513,23 +514,6 @@ namespace {
   }
 
   /**
-   * @brief Mode name used in snapshot JSON.
-   * @param mode Operating mode.
-   * @return "headless", "dual", or "off".
-   */
-  const char *mode_name(virtual_display::mode_e mode) {
-    switch (mode) {
-      case virtual_display::mode_e::headless:
-        return "headless";
-      case virtual_display::mode_e::dual:
-        return "dual";
-      case virtual_display::mode_e::off:
-        return "off";
-    }
-    return "off";
-  }
-
-  /**
    * @brief Current UTC time as an ISO 8601 string.
    * @return Timestamp text.
    */
@@ -637,6 +621,8 @@ namespace {
     virtual_display::state_e state = virtual_display::state_e::idle;  ///< Lifecycle state.
     std::filesystem::path state_filepath;  ///< Snapshot state file path.
     virtual_display::config_t config;  ///< Active configuration.
+    virtual_display::mode_e effective_mode = virtual_display::mode_e::off;  ///< Resolved session mode.
+    std::string target_connector;  ///< Target connector; empty means virtual.
     virtual_display::display_mode_t active_mode;  ///< Resolved virtual mode.
     int active_x = 0;  ///< Virtual logical x position.
     int active_y = 0;  ///< Virtual logical y position.
@@ -934,108 +920,165 @@ namespace {
   }
 
   /**
-   * @brief Build the session layout for the configured mode.
-   * @param state Current display state including the virtual monitor.
-   * @param virtual_connector Virtual connector name.
-   * @param config Module configuration.
-   * @param mode Resolved virtual mode.
-   * @param out_x Receives the virtual logical x position.
-   * @param out_y Receives the virtual logical y position.
+   * @brief Build the session layout for the effective display mode.
+   *
+   * Semantics per mode (docs/DISPLAY_MODES.md): exclusive keeps only the
+   * target; primary enables the target as primary with others left on;
+   * secondary arranges the target as a non-primary screen beside the
+   * existing desktop; activate merely ensures the target is enabled,
+   * preserving its position and primary flag when it already was.
+   *
+   * @param state Current display state including the target monitor.
+   * @param target_connector Target connector name (virtual or physical).
+   * @param config Module configuration (position and scale).
+   * @param effective_mode Resolved mode, never off/follow_host/none.
+   * @param mode Resolved target mode.
+   * @param out_x Receives the target logical x position.
+   * @param out_y Receives the target logical y position.
    * @return Logical monitors to apply.
    */
-  std::vector<logical_config_t> build_session_layout(const display_state_t &state, const std::string &virtual_connector, const virtual_display::config_t &config, const virtual_display::display_mode_t &mode, int &out_x, int &out_y) {
-    std::string virtual_mode_id;
+  std::vector<logical_config_t> build_session_layout(const display_state_t &state, const std::string &target_connector, const virtual_display::config_t &config, virtual_display::mode_e effective_mode, const virtual_display::display_mode_t &mode, int &out_x, int &out_y) {
+    std::string target_mode_id;
     for (const auto &monitor : state.monitors) {
-      if (monitor.connector == virtual_connector) {
-        virtual_mode_id = pick_mode_id(monitor, mode);
+      if (monitor.connector == target_connector) {
+        target_mode_id = pick_mode_id(monitor, mode);
       }
     }
+
+    if (effective_mode == virtual_display::mode_e::exclusive) {
+      out_x = 0;
+      out_y = 0;
+      logical_config_t target;
+      target.scale = config.scale;
+      target.primary = true;
+      target.monitors.emplace_back(target_connector, target_mode_id);
+      return {target};
+    }
+
+    // Preserve every existing logical monitor that does not contain the
+    // target; remember where the target sat and whether it was primary.
     std::vector<logical_config_t> logicals;
-    if (config.mode == virtual_display::mode_e::dual) {
-      int min_x = 0;
-      int min_y = 0;
-      int max_x = 0;
-      int max_y = 0;
-      bool have_bounds = false;
-      for (const auto &logical : state.logicals) {
-        bool has_virtual = false;
-        for (const auto &[connector, mode_id] : logical.monitors) {
-          has_virtual = has_virtual || is_virtual_connector(connector);
-        }
-        if (has_virtual) {
-          continue;
-        }
-        logical_config_t entry;
-        entry.x = logical.x;
-        entry.y = logical.y;
-        entry.scale = logical.scale;
-        entry.transform = logical.transform;
-        entry.primary = logical.primary;
-        entry.monitors = logical.monitors;
-        logicals.push_back(entry);
-        // Bounds from the first monitor's mode; mirrored logicals share one rect.
-        int width = 0;
-        int height = 0;
-        for (const auto &monitor : state.monitors) {
-          if (!logical.monitors.empty() && monitor.connector == logical.monitors.front().first) {
-            for (const auto &[id, dimensions] : monitor.modes) {
-              if (id == logical.monitors.front().second) {
-                width = static_cast<int>(dimensions.width / logical.scale);
-                height = static_cast<int>(dimensions.height / logical.scale);
-              }
+    int min_x = 0;
+    int min_y = 0;
+    int max_x = 0;
+    int max_y = 0;
+    bool have_bounds = false;
+    bool target_was_enabled = false;
+    bool target_was_primary = false;
+    int target_old_x = 0;
+    int target_old_y = 0;
+    double target_old_scale = config.scale;
+    for (const auto &logical : state.logicals) {
+      const bool has_target = std::any_of(logical.monitors.begin(), logical.monitors.end(), [&target_connector](const auto &ref) {
+        return ref.first == target_connector;
+      });
+      if (has_target) {
+        target_was_enabled = true;
+        target_was_primary = logical.primary;
+        target_old_x = logical.x;
+        target_old_y = logical.y;
+        target_old_scale = logical.scale;
+        continue;
+      }
+      logical_config_t entry;
+      entry.x = logical.x;
+      entry.y = logical.y;
+      entry.scale = logical.scale;
+      entry.transform = logical.transform;
+      entry.primary = logical.primary;
+      entry.monitors = logical.monitors;
+      logicals.push_back(entry);
+      int width = 0;
+      int height = 0;
+      for (const auto &monitor : state.monitors) {
+        if (!logical.monitors.empty() && monitor.connector == logical.monitors.front().first) {
+          for (const auto &[id, dimensions] : monitor.modes) {
+            if (id == logical.monitors.front().second) {
+              width = static_cast<int>(dimensions.width / logical.scale);
+              height = static_cast<int>(dimensions.height / logical.scale);
             }
           }
         }
-        if (!have_bounds) {
-          min_x = logical.x;
-          min_y = logical.y;
-          max_x = logical.x + width;
-          max_y = logical.y + height;
-          have_bounds = true;
-        } else {
-          min_x = std::min(min_x, logical.x);
-          min_y = std::min(min_y, logical.y);
-          max_x = std::max(max_x, logical.x + width);
-          max_y = std::max(max_y, logical.y + height);
-        }
       }
-      const int virtual_logical_width = static_cast<int>(mode.width / config.scale);
-      const int virtual_logical_height = static_cast<int>(mode.height / config.scale);
+      if (!have_bounds) {
+        min_x = logical.x;
+        min_y = logical.y;
+        max_x = logical.x + width;
+        max_y = logical.y + height;
+        have_bounds = true;
+      } else {
+        min_x = std::min(min_x, logical.x);
+        min_y = std::min(min_y, logical.y);
+        max_x = std::max(max_x, logical.x + width);
+        max_y = std::max(max_y, logical.y + height);
+      }
+    }
+
+    const int target_logical_width = static_cast<int>(mode.width / config.scale);
+    const int target_logical_height = static_cast<int>(mode.height / config.scale);
+    const auto beside_desktop = [&]() {
       switch (config.position) {
         case virtual_display::position_e::right:
           out_x = have_bounds ? max_x : 0;
           out_y = have_bounds ? min_y : 0;
           break;
         case virtual_display::position_e::left:
-          out_x = have_bounds ? min_x - virtual_logical_width : 0;
+          out_x = have_bounds ? min_x - target_logical_width : 0;
           out_y = have_bounds ? min_y : 0;
           break;
         case virtual_display::position_e::above:
           out_x = have_bounds ? min_x : 0;
-          out_y = have_bounds ? min_y - virtual_logical_height : 0;
+          out_y = have_bounds ? min_y - target_logical_height : 0;
           break;
         case virtual_display::position_e::below:
           out_x = have_bounds ? min_x : 0;
           out_y = have_bounds ? max_y : 0;
           break;
       }
-      logical_config_t virtual_logical;
-      virtual_logical.x = out_x;
-      virtual_logical.y = out_y;
-      virtual_logical.scale = config.scale;
-      virtual_logical.primary = logicals.empty();
-      virtual_logical.monitors.emplace_back(virtual_connector, virtual_mode_id);
-      logicals.push_back(std::move(virtual_logical));
-      return logicals;
+    };
+
+    logical_config_t target;
+    target.scale = config.scale;
+    target.monitors.emplace_back(target_connector, target_mode_id);
+    switch (effective_mode) {
+      case virtual_display::mode_e::primary:
+        for (auto &logical : logicals) {
+          logical.primary = false;
+        }
+        target.primary = true;
+        if (target_was_enabled) {
+          out_x = target_old_x;
+          out_y = target_old_y;
+          target.scale = target_old_scale;
+        } else {
+          beside_desktop();
+        }
+        break;
+      case virtual_display::mode_e::activate:
+        // Ensure enabled only: keep position, scale, and primary flag as-is.
+        target.primary = target_was_primary || logicals.empty();
+        if (target_was_enabled) {
+          out_x = target_old_x;
+          out_y = target_old_y;
+          target.scale = target_old_scale;
+        } else {
+          beside_desktop();
+        }
+        break;
+      case virtual_display::mode_e::secondary:
+      default:
+        target.primary = logicals.empty();
+        beside_desktop();
+        break;
     }
-    // Headless: the virtual display is the only logical monitor.
-    out_x = 0;
-    out_y = 0;
-    logical_config_t virtual_logical;
-    virtual_logical.scale = config.scale;
-    virtual_logical.primary = true;
-    virtual_logical.monitors.emplace_back(virtual_connector, virtual_mode_id);
-    logicals.push_back(std::move(virtual_logical));
+    target.x = out_x;
+    target.y = out_y;
+    logicals.push_back(std::move(target));
+    if (std::none_of(logicals.begin(), logicals.end(), [](const logical_config_t &logical) {
+          return logical.primary;
+        })) {
+      logicals.front().primary = true;
+    }
     return logicals;
   }
 
@@ -1153,7 +1196,7 @@ namespace {
             if (is_virtual_connector(monitor.connector)) {
               int x = 0;
               int y = 0;
-              const auto logicals = build_session_layout(*display, monitor.connector, state.config, state.active_mode, x, y);
+              const auto logicals = build_session_layout(*display, monitor.connector, state.config, state.effective_mode, state.active_mode, x, y);
               if (apply_layout(display->serial, logicals, 5000)) {
                 state.virtual_connector = monitor.connector;
                 state.active_x = x;
@@ -1187,6 +1230,74 @@ namespace {
 }  // namespace
 
 namespace virtual_display {
+  std::optional<mode_e> parse_mode(const std::string &text) {
+    std::string normalized;
+    normalized.reserve(text.size());
+    for (const char c : text) {
+      if (c == '-' || c == ' ') {
+        normalized += '_';
+      } else {
+        normalized += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+      }
+    }
+    if (normalized == "off" || normalized == "disabled") {
+      return mode_e::off;
+    }
+    if (normalized == "follow_host" || normalized == "host" || normalized == "follow") {
+      return mode_e::follow_host;
+    }
+    if (normalized == "none" || normalized == "noop" || normalized == "no_op") {
+      return mode_e::none;
+    }
+    if (normalized == "activate" || normalized == "enable") {
+      return mode_e::activate;
+    }
+    if (normalized == "primary" || normalized == "main") {
+      return mode_e::primary;
+    }
+    if (normalized == "secondary" || normalized == "dual" || normalized == "extend") {
+      return mode_e::secondary;
+    }
+    if (normalized == "exclusive" || normalized == "headless" || normalized == "only") {
+      return mode_e::exclusive;
+    }
+    return std::nullopt;
+  }
+
+  const char *mode_name(mode_e mode) {
+    switch (mode) {
+      case mode_e::off:
+        return "off";
+      case mode_e::follow_host:
+        return "follow_host";
+      case mode_e::none:
+        return "none";
+      case mode_e::activate:
+        return "activate";
+      case mode_e::primary:
+        return "primary";
+      case mode_e::secondary:
+        return "secondary";
+      case mode_e::exclusive:
+        return "exclusive";
+    }
+    return "off";
+  }
+
+  mode_e resolve_effective_mode(const config_t &config, const client_request_t &client) {
+    if (client.requested_mode && *client.requested_mode != mode_e::follow_host) {
+      return *client.requested_mode;
+    }
+    if (config.mode == mode_e::follow_host) {
+      return mode_e::exclusive;
+    }
+    return config.mode;
+  }
+
+  bool target_is_virtual(const std::string &target_connector) {
+    return target_connector.empty() || target_connector == "virtual" || target_connector.starts_with("Meta-");
+  }
+
   display_mode_t resolve_mode(const config_t &config, const client_request_t &client) {
     display_mode_t mode;
     if (config.resolution_policy == resolution_policy_e::fixed && config.fixed_width > 0 && config.fixed_height > 0) {
@@ -1235,7 +1346,7 @@ namespace virtual_display {
     out << "{\n";
     out << "  \"version\": " << snapshot.version << ",\n";
     out << "  \"created_at\": \"" << json_escape(snapshot.created_at) << "\",\n";
-    out << "  \"mode\": \"" << mode_name(snapshot.mode) << "\",\n";
+    out << "  \"mode\": \"" << virtual_display::mode_name(snapshot.mode) << "\",\n";
     out << "  \"virtual_connector\": \"" << json_escape(snapshot.virtual_connector) << "\",\n";
     out << "  \"monitors\": [";
     bool first = true;
@@ -1271,16 +1382,11 @@ namespace virtual_display {
     }
     snapshot.created_at = json_string(root, "created_at");
     snapshot.virtual_connector = json_string(root, "virtual_connector");
-    const auto mode = json_string(root, "mode", "off");
-    if (mode == "headless") {
-      snapshot.mode = mode_e::headless;
-    } else if (mode == "dual") {
-      snapshot.mode = mode_e::dual;
-    } else if (mode == "off") {
-      snapshot.mode = mode_e::off;
-    } else {
+    const auto parsed_mode = parse_mode(json_string(root, "mode", "off"));
+    if (!parsed_mode) {
       return std::nullopt;
     }
+    snapshot.mode = *parsed_mode;
     const auto *monitors = root.find("monitors");
     if (!monitors || monitors->kind != json_value_t::kind_e::array) {
       return std::nullopt;
@@ -1354,9 +1460,18 @@ namespace virtual_display {
   }
 
   bool apply(const config_t &config, const client_request_t &client, std::chrono::milliseconds timeout) {
-    if (config.mode == mode_e::off) {
-      return false;
+    const auto effective_mode = resolve_effective_mode(config, client);
+    if (effective_mode == mode_e::off) {
+      VD_LOG(info) << "[vdisplay] Display mode off: layout untouched"sv;
+      return true;
     }
+    if (effective_mode == mode_e::none) {
+      // No-op mode: keep the current layout, capture a physical display.
+      VD_LOG(info) << "[vdisplay] Display mode none: layout untouched"sv;
+      return true;
+    }
+    const std::string target_connector = !client.requested_target.empty() ? client.requested_target : config.target_connector;
+    const bool virtual_target = target_is_virtual(target_connector);
     auto &state = module_state();
     const auto deadline = std::chrono::steady_clock::now() + timeout;
     const auto remaining_ms = [&deadline]() {
@@ -1376,12 +1491,14 @@ namespace virtual_display {
       }
       state.state = state_e::applying;
       state.config = config;
+      state.effective_mode = effective_mode;
+      state.target_connector = target_connector;
       state.active_mode = resolve_mode(config, client);
     }
 
+    // Caller holds state.mutex at every fail() call site.
     const auto fail = [&state](const char *reason) {
       VD_LOG(error) << "[vdisplay] Apply failed: "sv << reason << ", restoring original layout"sv;
-      std::lock_guard lock {state.mutex};
       stop_screencast_session();
       std::ifstream input {state.state_filepath};
       if (input) {
@@ -1406,11 +1523,40 @@ namespace virtual_display {
         VD_LOG(error) << "[vdisplay] Cannot read current display state (is this a GNOME Wayland session?)"sv;
         return false;
       }
-      snapshot = snapshot_from_state(*display, config.mode);
+      snapshot = snapshot_from_state(*display, effective_mode);
       if (!write_file_fsync(state.state_filepath, serialize_snapshot(snapshot))) {
         state.state = state_e::idle;
         return false;
       }
+    }
+
+    // 1b. Physical target: no virtual monitor to create; arrange the
+    //     existing connector synchronously and let the normal capture
+    //     backends pick it up (primary/exclusive make it the main screen).
+    if (!virtual_target) {
+      std::lock_guard lock {state.mutex};
+      const auto display = get_display_state(remaining_ms());
+      if (!display) {
+        return fail("DisplayConfig unavailable for physical target");
+      }
+      const bool known = std::any_of(display->monitors.begin(), display->monitors.end(), [&target_connector](const mutter_monitor_t &monitor) {
+        return monitor.connector == target_connector;
+      });
+      if (!known) {
+        return fail("target connector not connected");
+      }
+      int x = 0;
+      int y = 0;
+      const auto logicals = build_session_layout(*display, target_connector, config, effective_mode, state.active_mode, x, y);
+      if (!apply_layout(display->serial, logicals, remaining_ms())) {
+        return fail("ApplyMonitorsConfig for physical target");
+      }
+      state.virtual_connector = target_connector;
+      state.active_x = x;
+      state.active_y = y;
+      state.state = state_e::active;
+      VD_LOG(info) << "[vdisplay] Physical display "sv << target_connector << " arranged, mode "sv << mode_name(effective_mode);
+      return true;
     }
 
     // 2. Create the Mutter ScreenCast session and virtual stream.
@@ -1492,7 +1638,7 @@ namespace virtual_display {
       state.state = state_e::active;
     }
 
-    VD_LOG(info) << "[vdisplay] Virtual display session started, PipeWire node "sv << *node_id << ", mode "sv << (config.mode == mode_e::headless ? "headless"sv : "dual"sv);
+    VD_LOG(info) << "[vdisplay] Virtual display session started, PipeWire node "sv << *node_id << ", mode "sv << mode_name(effective_mode);
     if (config.watchdog) {
       // TODO(mhome): launch the independent watchdog (watchdog/) with the state
       // file and a restore command once the restore entry point is wired into
@@ -1537,6 +1683,8 @@ namespace virtual_display {
         }
       }
       state.virtual_connector.clear();
+      state.target_connector.clear();
+      state.effective_mode = mode_e::off;
       state.active_mode = {};
       state.state = state_e::idle;
     }

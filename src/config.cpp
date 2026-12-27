@@ -762,11 +762,23 @@ namespace config {
      * @return Parsed enum value, or off when the text is unknown.
      */
     video_t::vd_t::mode_e mode_from_view(const std::string_view value) {
-      if (value == "headless"sv) {
-        return video_t::vd_t::mode_e::headless;
+      if (value == "follow_host"sv || value == "follow-host"sv) {
+        return video_t::vd_t::mode_e::follow_host;
       }
-      if (value == "dual"sv) {
-        return video_t::vd_t::mode_e::dual;
+      if (value == "none"sv) {
+        return video_t::vd_t::mode_e::none;
+      }
+      if (value == "activate"sv) {
+        return video_t::vd_t::mode_e::activate;
+      }
+      if (value == "primary"sv) {
+        return video_t::vd_t::mode_e::primary;
+      }
+      if (value == "secondary"sv || value == "dual"sv) {
+        return video_t::vd_t::mode_e::secondary;
+      }
+      if (value == "exclusive"sv || value == "headless"sv) {
+        return video_t::vd_t::mode_e::exclusive;
       }
       return video_t::vd_t::mode_e::off;
     }
@@ -918,6 +930,7 @@ namespace config {
       true,  // restore_on_disconnect
       std::chrono::milliseconds {0},  // restore_delay
       true,  // watchdog
+      {},  // target
       {}  // client_profiles
     },  // virtual_display
 
@@ -2002,6 +2015,7 @@ namespace config {
       }
     }
     bool_f(vars, "virtual_display_watchdog", video.vd.watchdog);
+    string_f(vars, "virtual_display_target", video.vd.target);
     string_f(vars, "virtual_display_client_profiles", video.vd.client_profiles);
 
     int_f(vars, "max_bitrate", video.max_bitrate);

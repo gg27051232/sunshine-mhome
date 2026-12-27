@@ -133,8 +133,15 @@ Snapshot parse_snapshot(std::string_view text) {
   s.virtual_connector =
       as_string(required(root, "virtual_connector", "snapshot"), "virtual_connector");
   s.mode = as_string(required(root, "mode", "snapshot"), "mode");
-  if (s.mode != "headless" && s.mode != "dual") {
-    invalid("mode must be 'headless' or 'dual', got '" + s.mode + "'");
+  static const char* kModes[] = {"off", "follow_host", "none", "activate",
+                                 "primary", "secondary", "exclusive",
+                                 "headless", "dual"};
+  bool known = false;
+  for (const char* candidate : kModes) {
+    known = known || s.mode == candidate;
+  }
+  if (!known) {
+    invalid("unknown display mode '" + s.mode + "'");
   }
   return s;
 }

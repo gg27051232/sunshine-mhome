@@ -31,7 +31,7 @@ struct Snapshot {
   std::string created_at;  // ISO 8601, informational only
   std::vector<Monitor> monitors;
   std::string virtual_connector;  // connector created for the session, may be empty
-  std::string mode;               // "headless" or "dual"
+  std::string mode;               // display combination mode name
 };
 
 // Parses and validates a snapshot document. Throws std::runtime_error with a

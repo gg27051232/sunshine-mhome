@@ -246,9 +246,13 @@ namespace config {
        * @brief Virtual display operating mode.
        */
       enum class mode_e {
-        off,  ///< Virtual display disabled.
-        headless,  ///< Virtual display takes over, physical displays disabled.
-        dual  ///< Virtual display added next to physical displays.
+        off,  ///< Display management disabled.
+        follow_host,  ///< Host configuration decides (resolves to exclusive).
+        none,  ///< Keep current layout untouched.
+        activate,  ///< Enable target display, primary unchanged.
+        primary,  ///< Enable target display as primary, others stay on.
+        secondary,  ///< Target display as secondary screen (alias: dual).
+        exclusive  ///< Only target display on (alias: headless).
       };
 
       /**
@@ -289,7 +293,8 @@ namespace config {
       bool restore_on_disconnect;  ///< Restore the original layout on disconnect.
       std::chrono::milliseconds restore_delay;  ///< Delay before restoring the layout.
       bool watchdog;  ///< Guard the session with the independent watchdog.
-      std::string client_profiles;  ///< Per-client overrides: "unique_id:mode:WIDTHxHEIGHT@FPS" entries separated by ';'.
+      std::string target;  ///< Target connector name; empty or "virtual" creates a virtual display.
+      std::string client_profiles;  ///< Per-client overrides: "unique_id:mode:WIDTHxHEIGHT@FPS[:target]" entries separated by ';'.
     };
 
     vd_t vd;  ///< Virtual display settings.

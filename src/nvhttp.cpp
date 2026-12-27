@@ -608,6 +608,16 @@ namespace nvhttp {
     launch_session->continuous_audio = util::from_view(get_arg(args, "continuousAudio", "0"));
     launch_session->gcmap = (int) util::from_view(get_arg(args, "gcmap", "0"));
     launch_session->enable_hdr = util::from_view(get_arg(args, "hdrMode", "0"));
+    // Sunshine MHome display-mode extension (docs/DISPLAY_MODES.md): clients
+    // may request a screen combination mode and target display per launch.
+    launch_session->display_mode = get_arg(args, "mhomeDisplayMode", "");
+    if (launch_session->display_mode.empty()) {
+      launch_session->display_mode = get_arg(args, "screenCombinationMode", "");
+    }
+    launch_session->display_target = get_arg(args, "mhomeDisplayTarget", "");
+    if (launch_session->display_target.empty()) {
+      launch_session->display_target = get_arg(args, "displayTarget", "");
+    }
 
     // Encrypted RTSP is enabled with client reported corever >= 1
     auto corever = util::from_view(get_arg(args, "corever", "0"));

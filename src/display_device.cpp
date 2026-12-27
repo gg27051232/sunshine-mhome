@@ -751,16 +751,29 @@ namespace display_device {
       const auto &vd = video_config.vd;
       virtual_display::config_t config;
       switch (vd.mode) {
-        case config::video_t::vd_t::mode_e::headless:
-          config.mode = virtual_display::mode_e::headless;
+        case config::video_t::vd_t::mode_e::follow_host:
+          config.mode = virtual_display::mode_e::follow_host;
           break;
-        case config::video_t::vd_t::mode_e::dual:
-          config.mode = virtual_display::mode_e::dual;
+        case config::video_t::vd_t::mode_e::none:
+          config.mode = virtual_display::mode_e::none;
+          break;
+        case config::video_t::vd_t::mode_e::activate:
+          config.mode = virtual_display::mode_e::activate;
+          break;
+        case config::video_t::vd_t::mode_e::primary:
+          config.mode = virtual_display::mode_e::primary;
+          break;
+        case config::video_t::vd_t::mode_e::secondary:
+          config.mode = virtual_display::mode_e::secondary;
+          break;
+        case config::video_t::vd_t::mode_e::exclusive:
+          config.mode = virtual_display::mode_e::exclusive;
           break;
         case config::video_t::vd_t::mode_e::off:
           config.mode = virtual_display::mode_e::off;
           break;
       }
+      config.target_connector = vd.target;
       config.resolution_policy = vd.resolution == config::video_t::vd_t::resolution_e::manual ? virtual_display::resolution_policy_e::fixed : virtual_display::resolution_policy_e::follow_client;
       if (const auto separator = vd.manual_resolution.find('x'); separator != std::string::npos) {
         config.fixed_width = std::atoi(vd.manual_resolution.substr(0, separator).c_str());
@@ -798,7 +811,7 @@ namespace display_device {
       config.restore_delay = vd.restore_delay;
       config.watchdog = vd.watchdog;
 
-      // Per-client profiles: "unique_id:mode:WIDTHxHEIGHT@FPS" entries separated
+      // Per-client profiles: "unique_id:mode:WIDTHxHEIGHT@FPS[:target]" entries separated
       // by ';'. Parse failures fall back to the global configuration.
       if (session && !vd.client_profiles.empty()) {
         std::size_t start = 0;
@@ -812,14 +825,15 @@ namespace display_device {
             continue;
           }
           const auto profile_mode = entry.substr(first + 1, second - first - 1);
-          if (profile_mode == "headless") {
-            config.mode = virtual_display::mode_e::headless;
-          } else if (profile_mode == "dual") {
-            config.mode = virtual_display::mode_e::dual;
-          } else if (profile_mode == "off") {
-            config.mode = virtual_display::mode_e::off;
+          if (const auto parsed = virtual_display::parse_mode(profile_mode)) {
+            config.mode = *parsed;
           }
-          const auto geometry = entry.substr(second + 1);
+          const auto rest = entry.substr(second + 1);
+          const auto third = rest.find(':');
+          const auto geometry = rest.substr(0, third);
+          if (third != std::string::npos && third + 1 < rest.size()) {
+            config.target_connector = rest.substr(third + 1);
+          }
           const auto x_separator = geometry.find('x');
           const auto at_separator = geometry.find('@');
           if (x_separator != std::string::npos) {
@@ -1072,15 +1086,18 @@ namespace display_device {
 
   void configure_display(const config::video_t &video_config, const rtsp_stream::launch_session_t &session) {
 #ifdef __linux__
-    if (const auto vd_config = make_virtual_display_config(video_config, &session); vd_config.mode != virtual_display::mode_e::off) {
+    virtual_display::client_request_t client;
+    client.width = session.width;
+    client.height = session.height;
+    client.fps = session.fps;
+    client.unique_id = session.unique_id;
+    client.client_name = session.client_name;
+    client.requested_mode = virtual_display::parse_mode(session.display_mode);
+    client.requested_target = session.display_target;
+    if (const auto vd_config = make_virtual_display_config(video_config, &session);
+        client.requested_mode.has_value() || virtual_display::resolve_effective_mode(vd_config, client) != virtual_display::mode_e::off) {
       // Synchronous with timeout: the virtual monitor and its PipeWire node
       // must exist before capture probing (see docs/ARCHITECTURE.md section 2.2).
-      virtual_display::client_request_t client;
-      client.width = session.width;
-      client.height = session.height;
-      client.fps = session.fps;
-      client.unique_id = session.unique_id;
-      client.client_name = session.client_name;
       if (!virtual_display::apply(vd_config, client)) {
         BOOST_LOG(error) << "Virtual display setup failed; falling back to physical display capture.";
       }

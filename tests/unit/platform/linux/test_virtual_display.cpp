@@ -145,4 +145,91 @@ TEST(VirtualDisplaySnapshotTest, MalformedDocumentsAreRejected) {
   EXPECT_FALSE(parse_snapshot(R"({"version":1,"mode":"dual","monitors":[]} trailing)").has_value());
 }
 
+TEST(VirtualDisplayCombinationModeTest, ParseCanonicalAndAliasNames) {
+  EXPECT_EQ(parse_mode("follow_host"), mode_e::follow_host);
+  EXPECT_EQ(parse_mode("follow-host"), mode_e::follow_host);
+  EXPECT_EQ(parse_mode("none"), mode_e::none);
+  EXPECT_EQ(parse_mode("activate"), mode_e::activate);
+  EXPECT_EQ(parse_mode("primary"), mode_e::primary);
+  EXPECT_EQ(parse_mode("secondary"), mode_e::secondary);
+  EXPECT_EQ(parse_mode("exclusive"), mode_e::exclusive);
+  EXPECT_EQ(parse_mode("headless"), mode_e::exclusive);
+  EXPECT_EQ(parse_mode("dual"), mode_e::secondary);
+  EXPECT_EQ(parse_mode("OFF"), mode_e::off);
+  EXPECT_FALSE(parse_mode("sideways").has_value());
+  EXPECT_FALSE(parse_mode("").has_value());
+}
+
+TEST(VirtualDisplayCombinationModeTest, ModeNamesAreCanonical) {
+  EXPECT_STREQ(mode_name(mode_e::follow_host), "follow_host");
+  EXPECT_STREQ(mode_name(mode_e::none), "none");
+  EXPECT_STREQ(mode_name(mode_e::activate), "activate");
+  EXPECT_STREQ(mode_name(mode_e::primary), "primary");
+  EXPECT_STREQ(mode_name(mode_e::secondary), "secondary");
+  EXPECT_STREQ(mode_name(mode_e::headless), "exclusive");
+  EXPECT_STREQ(mode_name(mode_e::dual), "secondary");
+}
+
+TEST(VirtualDisplayCombinationModeTest, ClientModeWinsOverHost) {
+  config_t config;
+  config.mode = mode_e::exclusive;
+  client_request_t client;
+  client.requested_mode = mode_e::secondary;
+  EXPECT_EQ(resolve_effective_mode(config, client), mode_e::secondary);
+  client.requested_mode = mode_e::none;
+  EXPECT_EQ(resolve_effective_mode(config, client), mode_e::none);
+}
+
+TEST(VirtualDisplayCombinationModeTest, FollowHostDefersToHostConfig) {
+  config_t config;
+  config.mode = mode_e::primary;
+  client_request_t client;
+  client.requested_mode = mode_e::follow_host;
+  EXPECT_EQ(resolve_effective_mode(config, client), mode_e::primary);
+  client.requested_mode.reset();
+  EXPECT_EQ(resolve_effective_mode(config, client), mode_e::primary);
+}
+
+TEST(VirtualDisplayCombinationModeTest, HostFollowHostResolvesToExclusive) {
+  config_t config;
+  config.mode = mode_e::follow_host;
+  const client_request_t client;
+  EXPECT_EQ(resolve_effective_mode(config, client), mode_e::exclusive);
+}
+
+TEST(VirtualDisplayCombinationModeTest, ClientCanEnableWhenHostOff) {
+  config_t config;
+  config.mode = mode_e::off;
+  client_request_t client;
+  client.requested_mode = mode_e::activate;
+  EXPECT_EQ(resolve_effective_mode(config, client), mode_e::activate);
+}
+
+TEST(VirtualDisplayCombinationModeTest, TargetVirtualDetection) {
+  EXPECT_TRUE(target_is_virtual(""));
+  EXPECT_TRUE(target_is_virtual("virtual"));
+  EXPECT_TRUE(target_is_virtual("Meta-0"));
+  EXPECT_FALSE(target_is_virtual("DP-1"));
+  EXPECT_FALSE(target_is_virtual("HDMI-A-1"));
+}
+
+TEST(VirtualDisplaySnapshotTest, NewModeNamesRoundtrip) {
+  for (const auto mode : {mode_e::activate, mode_e::primary, mode_e::secondary, mode_e::exclusive, mode_e::none}) {
+    layout_snapshot_t snapshot;
+    snapshot.mode = mode;
+    const auto parsed = parse_snapshot(serialize_snapshot(snapshot));
+    ASSERT_TRUE(parsed.has_value());
+    EXPECT_EQ(parsed->mode, mode);
+  }
+}
+
+TEST(VirtualDisplaySnapshotTest, LegacyModeNamesParse) {
+  const auto headless = parse_snapshot(R"({"version":1,"mode":"headless","monitors":[]})");
+  ASSERT_TRUE(headless.has_value());
+  EXPECT_EQ(headless->mode, mode_e::exclusive);
+  const auto dual = parse_snapshot(R"({"version":1,"mode":"dual","monitors":[]})");
+  ASSERT_TRUE(dual.has_value());
+  EXPECT_EQ(dual->mode, mode_e::secondary);
+}
+
 #endif  // __linux__

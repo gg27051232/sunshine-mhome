@@ -190,17 +190,18 @@ Debian 13 系统包（源自上游 `add_debian_based_deps`，按本项目裁剪�
 
 | 配置键 | 类型 | 默认 | 说明 |
 |---|---|---|---|
-| `virtual_display_mode` | `off` / `headless` / `dual` | `off` | 总开关与模式；off 时行为与上游一致 |
+| `virtual_display_mode` | `off` / `follow_host` / `none` / `activate` / `primary` / `secondary` / `exclusive`（别名 `dual`/`headless`） | `off` | 总开关与屏幕组合模式，见 docs/DISPLAY_MODES.md；off 时行为与上游一致 |
 | `virtual_display_resolution` | `client` / `manual` | `client` | 分辨率策略：跟随客户端请求，或用手动值 |
 | `virtual_display_manual_resolution` | `宽x高` | 空 | manual 时生效 |
 | `virtual_display_refresh_rate` | `client` / `manual` / `cap` | `client` | 刷新率策略：跟随客户端、手动、或封顶 |
 | `virtual_display_max_refresh_rate` | 整数 | 0（不限） | cap 时的上限，防止客户端请求超出编码能力 |
 | `virtual_display_scale` | 小数 | 1.0 | 虚拟屏缩放（HiDPI 客户端用） |
-| `virtual_display_position` | `right` / `left` / `above` / `below` | `right` | dual 模式下虚拟屏相对物理屏的位置 |
+| `virtual_display_position` | `right` / `left` / `above` / `below` | `right` | secondary 模式下目标屏相对物理屏的位置 |
 | `virtual_display_restore_on_disconnect` | 布尔 | true | 断开即恢复；false 时保留虚拟屏供重连（与上游 `config_revert_on_disconnect` 语义对齐） |
 | `virtual_display_restore_delay` | 毫秒 | 0 | 恢复延迟，吸收短暂断线重连 |
 | `virtual_display_watchdog` | 布尔 | true | 是否启用独立看门狗（强烈建议保持开启） |
-| `virtual_display_client_profiles` | 映射 | 空 | 按客户端 `unique_id` 覆盖模式/分辨率/刷新率 |
+| `virtual_display_target` | 字符串 | 空（虚拟屏） | 目标显示器 connector 名；空或 `virtual` 为创建虚拟屏 |
+| `virtual_display_client_profiles` | 映射 | 空 | 按客户端 `unique_id` 覆盖模式/分辨率/刷新率/目标屏 |
 
 设计原则：
 

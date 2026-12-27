@@ -19,12 +19,23 @@
 
 namespace virtual_display {
   /**
-   * @brief Virtual display operating mode.
+   * @brief Display combination mode for a streaming session.
+   *
+   * The six modes mirror the screen-combination choices Moonlight V+ style
+   * clients expose (follow host / no-op / activate / primary / secondary /
+   * exclusive); see docs/DISPLAY_MODES.md. `headless` and `dual` are kept as
+   * aliases of `exclusive` and `secondary` for existing configurations.
    */
   enum class mode_e {
-    off,  ///< Virtual display disabled; upstream behaviour.
-    headless,  ///< Virtual display takes over the desktop, physical displays are disabled.
-    dual  ///< Virtual display is added next to the physical displays.
+    off,  ///< Display management disabled; upstream behaviour.
+    follow_host,  ///< Use the host-side configuration, ignore client override.
+    none,  ///< Keep the current layout untouched; capture a physical display.
+    activate,  ///< Enable the target display for streaming, primary unchanged.
+    primary,  ///< Enable the target display and make it primary, others stay on.
+    secondary,  ///< Target display joins as a secondary screen next to the primary.
+    exclusive,  ///< Only the target display stays on, all others are disabled.
+    headless = exclusive,  ///< Alias of exclusive (virtual target takes over).
+    dual = secondary  ///< Alias of secondary (virtual target as second screen).
   };
 
   /**
@@ -76,7 +87,8 @@ namespace virtual_display {
     int fixed_refresh_hz = 0;  ///< Fixed refresh rate in Hz, used when the policy is fixed.
     int max_refresh_hz = 0;  ///< Refresh-rate cap in Hz, 0 means unlimited.
     double scale = 1.0;  ///< Logical monitor scale for the virtual display.
-    position_e position = position_e::right;  ///< Placement in dual mode.
+    position_e position = position_e::right;  ///< Placement in secondary mode.
+    std::string target_connector;  ///< Target display connector; empty or "virtual" creates a virtual display.
     bool restore_on_disconnect = true;  ///< Restore the original layout when the client disconnects.
     std::chrono::milliseconds restore_delay {0};  ///< Delay before restoring, absorbs brief reconnects.
     bool watchdog = true;  ///< Whether the independent watchdog should guard the session.
@@ -91,6 +103,8 @@ namespace virtual_display {
     int fps = 0;  ///< Requested frame rate.
     std::string unique_id;  ///< Client identifier, for per-client profiles.
     std::string client_name;  ///< Friendly client name.
+    std::optional<mode_e> requested_mode;  ///< Display mode requested by the client, if any.
+    std::string requested_target;  ///< Target connector requested by the client, may be empty.
   };
 
   /**
@@ -147,6 +161,63 @@ namespace virtual_display {
    * @examples_end
    */
   [[nodiscard]] display_mode_t resolve_mode(const config_t &config, const client_request_t &client);
+
+  /**
+   * @brief Parse a display combination mode from configuration or launch text.
+   *
+   * Accepts the six canonical names (follow_host, none, activate, primary,
+   * secondary, exclusive), the legacy aliases headless (= exclusive) and
+   * dual (= secondary), off, and hyphenated spellings such as follow-host.
+   *
+   * @param text Mode text, case-insensitive.
+   * @return Parsed mode, or nullopt when unknown.
+   *
+   * @examples
+   * const auto mode {parse_mode("secondary")};
+   * @examples_end
+   */
+  [[nodiscard]] std::optional<mode_e> parse_mode(const std::string &text);
+
+  /**
+   * @brief Canonical name of a display combination mode.
+   * @param mode Mode to name.
+   * @return Canonical text form, e.g. "exclusive" for headless.
+   *
+   * @examples
+   * const auto *name {mode_name(mode_e::exclusive)};
+   * @examples_end
+   */
+  [[nodiscard]] const char *mode_name(mode_e mode);
+
+  /**
+   * @brief Resolve which mode a session actually runs in.
+   *
+   * A client-requested mode wins over the host configuration, except
+   * follow_host which explicitly defers to the host. A host configuration of
+   * follow_host resolves to exclusive (the virtual display takes over),
+   * matching the headless-first default this project ships for machines
+   * without a physical monitor.
+   *
+   * @param config Host configuration, including any per-client profile.
+   * @param client Client request, possibly carrying a requested mode.
+   * @return Effective mode; never follow_host.
+   *
+   * @examples
+   * const auto effective {resolve_effective_mode(config, client)};
+   * @examples_end
+   */
+  [[nodiscard]] mode_e resolve_effective_mode(const config_t &config, const client_request_t &client);
+
+  /**
+   * @brief Whether a target connector name means "create a virtual display".
+   * @param target_connector Configured or client-requested target.
+   * @return True for empty, "virtual", and Mutter virtual connector names.
+   *
+   * @examples
+   * const bool virtual_target {target_is_virtual(config.target_connector)};
+   * @examples_end
+   */
+  [[nodiscard]] bool target_is_virtual(const std::string &target_connector);
 
   /**
    * @brief Serialize a layout snapshot to its JSON document form.

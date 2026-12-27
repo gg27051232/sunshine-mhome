@@ -1472,7 +1472,7 @@ namespace platf {
 #ifdef SUNSHINE_BUILD_VDISPLAY
     // An active virtual display session forces the vdisplay backend,
     // bypassing the automatic capture probing order.
-    if (virtual_display::is_active()) {
+    if (virtual_display::pipewire_node_id().has_value()) {
       return cache_outputs(vdisplay_display_names());
     }
 #endif
@@ -1531,7 +1531,7 @@ namespace platf {
 
   std::shared_ptr<display_t> display(mem_type_e hwdevice_type, const std::string &display_name, const video::config_t &config) {
 #ifdef SUNSHINE_BUILD_VDISPLAY
-    if (virtual_display::is_active()) {
+    if (virtual_display::pipewire_node_id().has_value()) {
       BOOST_LOG(info) << "Screencasting with virtual display"sv;
       return vdisplay_display(hwdevice_type, display_name, config);
     }
