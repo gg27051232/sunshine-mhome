@@ -420,6 +420,11 @@ namespace virtual_display {
 
   /**
    * @brief Inject absolute pointer motion on the virtual stream.
+   *
+   * Mutter reads the Notify coordinates in stream pixels and divides by
+   * the monitor scale itself, so logical coordinates are converted with
+   * the applied scale before sending.
+   *
    * @param x Stream-relative x coordinate in logical pixels.
    * @param y Stream-relative y coordinate in logical pixels.
    * @return True when the notification was sent.

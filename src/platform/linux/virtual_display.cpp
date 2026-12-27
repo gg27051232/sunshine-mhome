@@ -638,6 +638,10 @@ namespace {
     std::atomic<bool> rd_input_live {false};  ///< RemoteDesktop session started; Notify injection may be used without the mutex.
     std::atomic<double> rd_last_abs_x {-1.0};  ///< Last absolute x sent, for coalescing duplicate packets.
     std::atomic<double> rd_last_abs_y {-1.0};  ///< Last absolute y sent, for coalescing duplicate packets.
+    std::atomic<double> rd_stream_scale {1.0};  ///< Applied logical scale; Mutter absolute Notify takes stream pixels and divides by this itself.
+    std::atomic<int> rd_diag_abs {0};  ///< Diagnostic budget for absolute Notify logging, reset per session.
+    std::atomic<int> rd_diag_rel {0};  ///< Diagnostic budget for relative Notify logging, reset per session.
+    std::atomic<int> rd_diag_button {0};  ///< Diagnostic budget for button Notify logging, reset per session.
     std::atomic<bool> layout_watcher_stop {false};  ///< Stops the deferred-layout watcher thread.
     std::thread layout_watcher;  ///< Applies the layout once the virtual monitor materializes.
   };
@@ -1317,6 +1321,7 @@ namespace {
                 state.virtual_connector = monitor.connector;
                 state.active_x = x;
                 state.active_y = y;
+                state.rd_stream_scale.store(applied_scale);
                 VD_LOG(info) << "[vdisplay] Virtual display "sv << monitor.connector << " active at "sv << state.active_mode.width << "x"sv << state.active_mode.height << "@"sv << (state.active_mode.refresh_mhz / 1000.0) << " position "sv << x << ","sv << y << " applied scale "sv << applied_scale;
                 return;
               }
@@ -1861,6 +1866,10 @@ namespace virtual_display {
         state.rd_input_live.store(true);
         state.rd_last_abs_x.store(-1.0);
         state.rd_last_abs_y.store(-1.0);
+        state.rd_stream_scale.store(1.0);
+        state.rd_diag_abs.store(0);
+        state.rd_diag_rel.store(0);
+        state.rd_diag_button.store(0);
       }
       auto *main_context = g_main_context_default();
       while (!node_id && std::chrono::steady_clock::now() < deadline) {
@@ -1987,9 +1996,23 @@ namespace virtual_display {
     if (stream_path.empty()) {
       return false;
     }
+    // Mutter reads absolute Notify coordinates in stream pixels and
+    // divides by the monitor scale itself (the Selkies/pixelflux Mutter
+    // backend documents the same unit split; the portal spec's logical
+    // point is what xdg-desktop-portal-gnome forwards unchanged, landing
+    // at 1/scale). Client packets arrive in logical coordinates, so
+    // convert to stream pixels with the applied scale.
+    const double scale = state.rd_stream_scale.load();
+    const double pixel_x = x * scale;
+    const double pixel_y = y * scale;
+    if (state.rd_diag_abs.fetch_add(1) < 20) {
+      VD_LOG(info) << "[vdisplay] RD absolute logical "sv << x << ","sv << y
+                   << " stream pixels "sv << pixel_x << ","sv << pixel_y
+                   << " scale "sv << scale << " stream "sv << stream_path;
+    }
     // Signature is (sdd): the stream path travels as a string, verified
     // against Mutter 48 (an object-path variant is rejected).
-    if (!rd_notify("NotifyPointerMotionAbsolute", g_variant_new("(sdd)", stream_path.c_str(), x, y))) {
+    if (!rd_notify("NotifyPointerMotionAbsolute", g_variant_new("(sdd)", stream_path.c_str(), pixel_x, pixel_y))) {
       return false;
     }
     state.rd_last_abs_x.store(x);
@@ -1998,10 +2021,18 @@ namespace virtual_display {
   }
 
   bool rd_notify_pointer_relative(double delta_x, double delta_y) {
+    auto &state = module_state();
+    if (state.rd_diag_rel.fetch_add(1) < 20) {
+      VD_LOG(info) << "[vdisplay] RD relative "sv << delta_x << ","sv << delta_y;
+    }
     return rd_notify("NotifyPointerMotionRelative", g_variant_new("(dd)", delta_x, delta_y));
   }
 
   bool rd_notify_pointer_button(int evdev_button, bool pressed) {
+    auto &state = module_state();
+    if (state.rd_diag_button.fetch_add(1) < 20) {
+      VD_LOG(info) << "[vdisplay] RD button "sv << evdev_button << (pressed ? " press"sv : " release"sv);
+    }
     return rd_notify("NotifyPointerButton", g_variant_new("(ib)", evdev_button, pressed ? TRUE : FALSE));
   }
 
