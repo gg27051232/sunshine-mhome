@@ -969,6 +969,15 @@ TEST_F(VirtualHidDeviceTest, RetargetsAbsoluteMouseWhenStreamedViewportChanges) 
 
   platf::virtualhid::abs_mouse(*context(), left_viewport, -480.0F, 270.0F);
   EXPECT_EQ(context()->mouse->device_id(), left_mouse_id);
+#ifdef __linux__
+  // On Linux, absolute packets after the first warp are translated into
+  // relative motion so a mis-bound absolute uinput device cannot freeze
+  // the pointer under Mutter.
+  mouse_event = context()->mouse->last_submitted_event();
+  EXPECT_EQ(mouse_event.kind, lvh::MouseEventKind::relative_motion);
+  EXPECT_EQ(mouse_event.x, 480);
+  EXPECT_EQ(mouse_event.y, -270);
+#endif
 
   auto right_viewport = left_viewport;
   right_viewport.offset_x = 0;

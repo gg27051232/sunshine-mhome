@@ -77,6 +77,11 @@ namespace platf::virtualhid {
     std::unique_ptr<lvh::Mouse> mouse;  ///< Shared virtual mouse.
     lvh::PointerViewport mouse_desktop;  ///< Virtual-desktop bounds used to create the shared mouse.
     lvh::PointerViewport mouse_viewport;  ///< Streamed display bounds used to create the shared mouse.
+    bool abs_mouse_tracking = false;  ///< Whether a previous absolute position is available for relative translation on Linux.
+    float abs_mouse_last_x = 0.0F;  ///< Previous absolute X coordinate in viewport space.
+    float abs_mouse_last_y = 0.0F;  ///< Previous absolute Y coordinate in viewport space.
+    float abs_mouse_remainder_x = 0.0F;  ///< Fractional relative-motion remainder carried between absolute packets.
+    float abs_mouse_remainder_y = 0.0F;  ///< Fractional relative-motion remainder carried between absolute packets.
     std::vector<std::shared_ptr<struct gamepad_context_t>> gamepads {static_cast<std::size_t>(MAX_GAMEPADS)};  ///< Virtual gamepad slots.
 
   private:

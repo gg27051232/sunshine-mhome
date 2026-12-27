@@ -550,6 +550,9 @@ namespace platf::virtualhid {
 
   void input_context_t::refresh_mouse(const lvh::PointerViewport &desktop, const lvh::PointerViewport &viewport) {
     mouse.reset();
+    abs_mouse_tracking = false;
+    abs_mouse_remainder_x = 0.0F;
+    abs_mouse_remainder_y = 0.0F;
     mouse_desktop = desktop;
     mouse_viewport = viewport;
     if (active_streams == 0 || !config::input.mouse || !runtime || !runtime->capabilities().supports_mouse) {
@@ -975,11 +978,39 @@ namespace platf::virtualhid {
                       << " desktop "sv << context.mouse_desktop.width << "x"sv << context.mouse_desktop.height;
     }
 
+    const float viewport_x = x - static_cast<float>(context.mouse_viewport.offset_x);
+    const float viewport_y = y - static_cast<float>(context.mouse_viewport.offset_y);
+#ifdef __linux__
+    // Mutter may bind the absolute uinput device to no output (or a stale
+    // one) when it is created before the streamed virtual output exists,
+    // which leaves the pointer unmoved even though packets arrive. The
+    // relative device has no output binding, so after one absolute warp
+    // attempt, translate absolute packets into relative motion on Linux.
+    if (context.abs_mouse_tracking) {
+      const float total_x = viewport_x - context.abs_mouse_last_x + context.abs_mouse_remainder_x;
+      const float total_y = viewport_y - context.abs_mouse_last_y + context.abs_mouse_remainder_y;
+      const auto delta_x = static_cast<std::int32_t>(total_x);
+      const auto delta_y = static_cast<std::int32_t>(total_y);
+      context.abs_mouse_remainder_x = total_x - static_cast<float>(delta_x);
+      context.abs_mouse_remainder_y = total_y - static_cast<float>(delta_y);
+      context.abs_mouse_last_x = viewport_x;
+      context.abs_mouse_last_y = viewport_y;
+      if (delta_x != 0 || delta_y != 0) {
+        log_failure("submit libvirtualhid relative mouse movement from absolute packet"sv, context.mouse->move_relative(delta_x, delta_y));
+      }
+      return;
+    }
+    context.abs_mouse_tracking = true;
+    context.abs_mouse_last_x = viewport_x;
+    context.abs_mouse_last_y = viewport_y;
+    context.abs_mouse_remainder_x = 0.0F;
+    context.abs_mouse_remainder_y = 0.0F;
+#endif
     log_failure(
       "submit libvirtualhid absolute mouse movement"sv,
       context.mouse->move_absolute(
-        x - static_cast<float>(context.mouse_viewport.offset_x),
-        y - static_cast<float>(context.mouse_viewport.offset_y),
+        viewport_x,
+        viewport_y,
         context.mouse_viewport.width,
         context.mouse_viewport.height
       )
@@ -993,6 +1024,10 @@ namespace platf::virtualhid {
         return;
       }
 
+      static std::atomic<int> button_log_count {0};
+      if (button_log_count.fetch_add(1) < 20) {
+        BOOST_LOG(info) << "[vdisplay] mouse button "sv << button << (release ? " release"sv : " press"sv);
+      }
       log_failure("submit libvirtualhid mouse button"sv, context.mouse->button(*converted, !release));
     }
   }
