@@ -195,7 +195,7 @@ Debian 13 系统包（源自上游 `add_debian_based_deps`，按本项目裁剪�
 | `virtual_display_manual_resolution` | `宽x高` | 空 | manual 时生效 |
 | `virtual_display_refresh_rate` | `client` / `manual` / `cap` | `client` | 刷新率策略：跟随客户端、手动、或封顶 |
 | `virtual_display_max_refresh_rate` | 整数 | 0（不限） | cap 时的上限，防止客户端请求超出编码能力 |
-| `virtual_display_scale` | 小数 | 1.0 | 虚拟屏缩放（HiDPI 客户端用） |
+| `virtual_display_scale` | `auto` / 小数 | `auto` | 虚拟屏逻辑缩放。虚拟屏每次会话重建，GNOME 设置里手动选的缩放不保留，由本项在布局应用时写入：auto 按模式宽度选档（≤1920→1.0，>1920→1.25，≥2560→1.5，≥3840→2.0），固定值如 `1.5` 直接用；最终吸附到该模式公布的 supported scales 最近值（Mutter 48 实测 2560x1600 的 150% 为 1.5023…） |
 | `virtual_display_position` | `right` / `left` / `above` / `below` | `right` | secondary 模式下目标屏相对物理屏的位置 |
 | `virtual_display_restore_on_disconnect` | 布尔 | true | 断开即恢复；false 时保留虚拟屏供重连（与上游 `config_revert_on_disconnect` 语义对齐） |
 | `virtual_display_restore_delay` | 毫秒 | 0 | 恢复延迟，吸收短暂断线重连 |

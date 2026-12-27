@@ -579,6 +579,7 @@ namespace {
   struct mutter_monitor_t {
     std::string connector;  ///< Connector name.
     std::vector<std::pair<std::string, virtual_display::display_mode_t>> modes;  ///< Available modes: id and dimensions.
+    std::map<std::string, std::vector<double>> mode_scales;  ///< Supported logical scales per mode id.
     std::string current_mode_id;  ///< Mode id flagged current, empty when inactive.
     std::string preferred_mode_id;  ///< Mode id flagged preferred.
   };
@@ -754,7 +755,14 @@ namespace {
           GVariantIter *scales_iter = nullptr;
           GVariant *mode_props = nullptr;
           g_variant_get(mode.variant, "(siiddad@a{sv})", &mode_id, &width, &height, &refresh, &preferred_scale, &scales_iter, &mode_props);
+          std::vector<double> supported_scales;
           if (scales_iter) {
+            double supported_scale = 0;
+            while (g_variant_iter_next(scales_iter, "d", &supported_scale)) {
+              if (supported_scale > 0) {
+                supported_scales.push_back(supported_scale);
+              }
+            }
             g_variant_iter_free(scales_iter);
           }
           virtual_display::display_mode_t dimensions;
@@ -763,6 +771,7 @@ namespace {
           dimensions.refresh_mhz = static_cast<int>(std::lround(refresh * 1000.0));
           const std::string id = mode_id ? mode_id : "";
           parsed.modes.emplace_back(id, dimensions);
+          parsed.mode_scales[id] = std::move(supported_scales);
           if (mode_props) {
             gvariant_t props {mode_props};
             gboolean flag = FALSE;
@@ -958,9 +967,14 @@ namespace {
    */
   std::vector<logical_config_t> build_session_layout(const display_state_t &state, const std::string &target_connector, const virtual_display::config_t &config, virtual_display::mode_e effective_mode, const virtual_display::display_mode_t &mode, int &out_x, int &out_y) {
     std::string target_mode_id;
+    std::vector<double> target_supported_scales;
     for (const auto &monitor : state.monitors) {
       if (monitor.connector == target_connector) {
         target_mode_id = pick_mode_id(monitor, mode);
+        const auto scales_it = monitor.mode_scales.find(target_mode_id);
+        if (scales_it != monitor.mode_scales.end()) {
+          target_supported_scales = scales_it->second;
+        }
       }
     }
     if (target_mode_id.empty()) {
@@ -968,12 +982,16 @@ namespace {
       // layout watcher retries until it appears (empty layout = not ready).
       return {};
     }
+    // The virtual monitor is recreated every session, so a scale the user
+    // picked in GNOME settings never survives; always apply the configured
+    // (or auto-derived) scale here, snapped to what the mode advertises.
+    const double effective_scale = virtual_display::resolve_scale(config, mode.width, target_supported_scales);
 
     if (effective_mode == virtual_display::mode_e::exclusive) {
       out_x = 0;
       out_y = 0;
       logical_config_t target;
-      target.scale = config.scale;
+      target.scale = effective_scale;
       target.primary = true;
       target.monitors.emplace_back(target_connector, target_mode_id);
       return {target};
@@ -991,7 +1009,7 @@ namespace {
     bool target_was_primary = false;
     int target_old_x = 0;
     int target_old_y = 0;
-    double target_old_scale = config.scale;
+    double target_old_scale = effective_scale;
     for (const auto &logical : state.logicals) {
       const bool has_target = std::any_of(logical.monitors.begin(), logical.monitors.end(), [&target_connector](const auto &ref) {
         return ref.first == target_connector;
@@ -1038,8 +1056,8 @@ namespace {
       }
     }
 
-    const int target_logical_width = static_cast<int>(mode.width / config.scale);
-    const int target_logical_height = static_cast<int>(mode.height / config.scale);
+    const int target_logical_width = static_cast<int>(mode.width / effective_scale);
+    const int target_logical_height = static_cast<int>(mode.height / effective_scale);
     const auto beside_desktop = [&]() {
       switch (config.position) {
         case virtual_display::position_e::right:
@@ -1062,7 +1080,7 @@ namespace {
     };
 
     logical_config_t target;
-    target.scale = config.scale;
+    target.scale = effective_scale;
     target.monitors.emplace_back(target_connector, target_mode_id);
     switch (effective_mode) {
       case virtual_display::mode_e::primary:
@@ -1073,7 +1091,9 @@ namespace {
         if (target_was_enabled) {
           out_x = target_old_x;
           out_y = target_old_y;
-          target.scale = target_old_scale;
+          // A virtual target was just recreated at Mutter's default scale;
+          // only a physical target keeps its existing scale.
+          target.scale = is_virtual_connector(target_connector) ? effective_scale : target_old_scale;
         } else {
           beside_desktop();
         }
@@ -1084,7 +1104,7 @@ namespace {
         if (target_was_enabled) {
           out_x = target_old_x;
           out_y = target_old_y;
-          target.scale = target_old_scale;
+          target.scale = is_virtual_connector(target_connector) ? effective_scale : target_old_scale;
         } else {
           beside_desktop();
         }
@@ -1372,6 +1392,59 @@ namespace virtual_display {
     refresh_hz = std::clamp(refresh_hz, 24, 240);
     mode.refresh_mhz = refresh_hz * 1000;
     return mode;
+  }
+
+  double parse_scale(const std::string &text) {
+    std::string lowered;
+    lowered.reserve(text.size());
+    for (const char c : text) {
+      if (!std::isspace(static_cast<unsigned char>(c))) {
+        lowered.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+      }
+    }
+    if (lowered.empty() || lowered == "auto") {
+      return 0.0;
+    }
+    try {
+      std::size_t consumed = 0;
+      const double value = std::stod(lowered, &consumed);
+      if (consumed == lowered.size() && value >= 0.5 && value <= 3.0) {
+        return value;
+      }
+    } catch (const std::exception &) {
+      // Fall through to auto.
+    }
+    return 0.0;
+  }
+
+  double auto_scale_for_width(int width) {
+    if (width >= 3840) {
+      return 2.0;
+    }
+    if (width >= 2560) {
+      return 1.5;
+    }
+    if (width > 1920) {
+      return 1.25;
+    }
+    return 1.0;
+  }
+
+  double resolve_scale(const config_t &config, int width, const std::vector<double> &supported_scales) {
+    const double desired = config.scale > 0 ? config.scale : auto_scale_for_width(width);
+    double best = desired;
+    double best_distance = -1;
+    for (const double supported : supported_scales) {
+      if (supported <= 0) {
+        continue;
+      }
+      const double distance = std::abs(supported - desired);
+      if (best_distance < 0 || distance < best_distance) {
+        best_distance = distance;
+        best = supported;
+      }
+    }
+    return best;
   }
 
   std::string serialize_snapshot(const layout_snapshot_t &snapshot) {

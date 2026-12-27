@@ -2875,6 +2875,12 @@ namespace video {
     auto w2 = scalar * wd;
     auto h2 = scalar * hd;
 
+    BOOST_LOG(info) << "[vdisplay] touch_port geometry: display "sv << display->width << "x"sv << display->height
+                    << " logical "sv << display->logical_width << "x"sv << display->logical_height
+                    << " env "sv << display->env_width << "x"sv << display->env_height
+                    << " env_logical "sv << display->env_logical_width << "x"sv << display->env_logical_height
+                    << " offset "sv << display->offset_x << ","sv << display->offset_y
+                    << " scalar_tpcoords "sv << scalar_tpcoords;
     auto offsetX = (config.width - w2) * 0.5f;
     auto offsetY = (config.height - h2) * 0.5f;
 

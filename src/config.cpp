@@ -5,6 +5,7 @@
 // standard includes
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <charconv>
 #include <cstdint>
 #include <filesystem>
@@ -810,6 +811,39 @@ namespace config {
     }
 
     /**
+     * @brief Parse virtual display scale from configuration text.
+     *
+     * "auto" (and unknown text) yields 0, the auto sentinel resolved from
+     * the mode width at layout time; fixed values in [0.5, 3.0] pass
+     * through. Mirrors virtual_display::parse_scale without coupling the
+     * config layer to the Linux-only module header.
+     *
+     * @param value Configuration text from the virtual display scale setting.
+     * @return Parsed scale, or 0 for auto.
+     */
+    double scale_from_view(const std::string_view value) {
+      std::string lowered;
+      for (const char c : value) {
+        if (!std::isspace(static_cast<unsigned char>(c))) {
+          lowered.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+        }
+      }
+      if (lowered.empty() || lowered == "auto") {
+        return 0.0;
+      }
+      try {
+        std::size_t consumed = 0;
+        const double parsed = std::stod(lowered, &consumed);
+        if (consumed == lowered.size() && parsed >= 0.5 && parsed <= 3.0) {
+          return parsed;
+        }
+      } catch (const std::exception &) {
+        // Fall through to auto.
+      }
+      return 0.0;
+    }
+
+    /**
      * @brief Parse virtual display placement from configuration text.
      *
      * @param value Configuration text from the virtual display position setting.
@@ -925,7 +959,7 @@ namespace config {
       video_t::vd_t::refresh_rate_e::client,  // refresh_rate
       0,  // manual_refresh_rate
       0,  // max_refresh_rate
-      1.0,  // scale
+      0.0,  // scale (0 = auto)
       video_t::vd_t::position_e::right,  // position
       true,  // restore_on_disconnect
       std::chrono::milliseconds {0},  // restore_delay
@@ -2004,7 +2038,7 @@ namespace config {
     generic_f(vars, "virtual_display_refresh_rate", video.vd.refresh_rate, vd::refresh_rate_from_view);
     int_between_f(vars, "virtual_display_manual_refresh_rate", video.vd.manual_refresh_rate, {0, 240});
     int_between_f(vars, "virtual_display_max_refresh_rate", video.vd.max_refresh_rate, {0, 240});
-    double_between_f(vars, "virtual_display_scale", video.vd.scale, {0.5, 3.0});
+    generic_f(vars, "virtual_display_scale", video.vd.scale, vd::scale_from_view);
     generic_f(vars, "virtual_display_position", video.vd.position, vd::position_from_view);
     bool_f(vars, "virtual_display_restore_on_disconnect", video.vd.restore_on_disconnect);
     {

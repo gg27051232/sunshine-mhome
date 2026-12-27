@@ -5,6 +5,7 @@
 
 // standard includes
 #include <algorithm>
+#include <atomic>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -930,6 +931,10 @@ namespace platf::virtualhid {
   }
 
   void move_mouse(input_context_t &context, int delta_x, int delta_y) {
+    static std::atomic<int> rel_log_count {0};
+    if (rel_log_count.fetch_add(1) < 5) {
+      BOOST_LOG(info) << "[vdisplay] relative mouse packet delta "sv << delta_x << ","sv << delta_y;
+    }
     if (context.mouse) {
       log_failure("submit libvirtualhid mouse movement"sv, context.mouse->move_relative(delta_x, delta_y));
     }
@@ -952,6 +957,13 @@ namespace platf::virtualhid {
     context.update_mouse_viewport(touch_port);
     if (!context.mouse) {
       return;
+    }
+    static std::atomic<int> abs_log_count {0};
+    if (abs_log_count.fetch_add(1) < 5) {
+      BOOST_LOG(info) << "[vdisplay] absolute mouse packet "sv << x << ","sv << y
+                      << " viewport offset "sv << context.mouse_viewport.offset_x << ","sv << context.mouse_viewport.offset_y
+                      << " size "sv << context.mouse_viewport.width << "x"sv << context.mouse_viewport.height
+                      << " desktop "sv << context.mouse_desktop.width << "x"sv << context.mouse_desktop.height;
     }
 
     log_failure(

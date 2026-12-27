@@ -86,7 +86,7 @@ namespace virtual_display {
     refresh_policy_e refresh_policy = refresh_policy_e::follow_client;  ///< Refresh-rate strategy.
     int fixed_refresh_hz = 0;  ///< Fixed refresh rate in Hz, used when the policy is fixed.
     int max_refresh_hz = 0;  ///< Refresh-rate cap in Hz, 0 means unlimited.
-    double scale = 1.0;  ///< Logical monitor scale for the virtual display.
+    double scale = 0.0;  ///< Logical monitor scale; 0 means auto (chosen from the mode width).
     position_e position = position_e::right;  ///< Placement in secondary mode.
     std::string target_connector;  ///< Target display connector; empty or "virtual" creates a virtual display.
     bool restore_on_disconnect = true;  ///< Restore the original layout when the client disconnects.
@@ -161,6 +161,58 @@ namespace virtual_display {
    * @examples_end
    */
   [[nodiscard]] display_mode_t resolve_mode(const config_t &config, const client_request_t &client);
+
+  /**
+   * @brief Parse the virtual_display_scale configuration text.
+   *
+   * Accepts "auto" (returns 0, the auto sentinel) and fixed values in
+   * [0.5, 3.0] such as "1.5". Unknown or out-of-range text falls back to
+   * auto so a typo never leaves the desktop at an unusable scale.
+   *
+   * @param text Configuration text, case-insensitive for "auto".
+   * @return Scale value, 0 for auto.
+   *
+   * @examples
+   * const double scale {parse_scale("1.5")};
+   * @examples_end
+   */
+  [[nodiscard]] double parse_scale(const std::string &text);
+
+  /**
+   * @brief Automatic logical scale for a virtual mode width.
+   *
+   * Widths up to 1920 stay at 1.0, wider modes step up so text remains
+   * readable on HiDPI clients: >1920 uses 1.25, >=2560 uses 1.5 and
+   * >=3840 uses 2.0.
+   *
+   * @param width Mode width in pixels.
+   * @return Desired scale before snapping to supported values.
+   *
+   * @examples
+   * const double scale {auto_scale_for_width(2560)};  // 1.5
+   * @examples_end
+   */
+  [[nodiscard]] double auto_scale_for_width(int width);
+
+  /**
+   * @brief Resolve the effective logical scale for a session layout.
+   *
+   * A fixed configured scale wins; auto (0) derives the scale from the
+   * mode width. The result is snapped to the nearest value in
+   * `supported_scales` when that list is non-empty, because Mutter only
+   * accepts scales the monitor mode advertises (on a 2560x1600 virtual
+   * monitor "150%" is 1.5023..., not exactly 1.5; verified on Mutter 48).
+   *
+   * @param config Virtual display configuration.
+   * @param width Mode width in pixels.
+   * @param supported_scales Scales advertised for the target mode, may be empty.
+   * @return Scale to pass to ApplyMonitorsConfig.
+   *
+   * @examples
+   * const double scale {resolve_scale(config, 2560, {1.0, 1.25, 1.5023, 2.0})};
+   * @examples_end
+   */
+  [[nodiscard]] double resolve_scale(const config_t &config, int width, const std::vector<double> &supported_scales);
 
   /**
    * @brief Parse a display combination mode from configuration or launch text.

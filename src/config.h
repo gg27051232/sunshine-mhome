@@ -288,7 +288,7 @@ namespace config {
       refresh_rate_e refresh_rate;  ///< Refresh-rate strategy.
       int manual_refresh_rate;  ///< Manual refresh rate in Hz.
       int max_refresh_rate;  ///< Refresh-rate cap in Hz, 0 means unlimited.
-      double scale;  ///< Virtual display logical scale.
+      double scale;  ///< Virtual display logical scale; 0 means auto (from mode width).
       position_e position;  ///< Placement in dual mode.
       bool restore_on_disconnect;  ///< Restore the original layout on disconnect.
       std::chrono::milliseconds restore_delay;  ///< Delay before restoring the layout.

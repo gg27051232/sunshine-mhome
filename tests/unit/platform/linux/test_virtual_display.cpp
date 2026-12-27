@@ -232,4 +232,42 @@ TEST(VirtualDisplaySnapshotTest, LegacyModeNamesParse) {
   EXPECT_EQ(dual->mode, mode_e::secondary);
 }
 
+TEST(VirtualDisplayScaleTest, ParseScaleAutoAndFixed) {
+  EXPECT_DOUBLE_EQ(parse_scale("auto"), 0.0);
+  EXPECT_DOUBLE_EQ(parse_scale("AUTO"), 0.0);
+  EXPECT_DOUBLE_EQ(parse_scale(""), 0.0);
+  EXPECT_DOUBLE_EQ(parse_scale("1.5"), 1.5);
+  EXPECT_DOUBLE_EQ(parse_scale(" 1.25 "), 1.25);
+  EXPECT_DOUBLE_EQ(parse_scale("2"), 2.0);
+  EXPECT_DOUBLE_EQ(parse_scale("bogus"), 0.0);
+  EXPECT_DOUBLE_EQ(parse_scale("9"), 0.0);
+  EXPECT_DOUBLE_EQ(parse_scale("1.5x"), 0.0);
+}
+
+TEST(VirtualDisplayScaleTest, AutoScaleByWidth) {
+  EXPECT_DOUBLE_EQ(auto_scale_for_width(1280), 1.0);
+  EXPECT_DOUBLE_EQ(auto_scale_for_width(1920), 1.0);
+  EXPECT_DOUBLE_EQ(auto_scale_for_width(2048), 1.25);
+  EXPECT_DOUBLE_EQ(auto_scale_for_width(2560), 1.5);
+  EXPECT_DOUBLE_EQ(auto_scale_for_width(3840), 2.0);
+}
+
+TEST(VirtualDisplayScaleTest, ResolveScaleSnapsToSupported) {
+  const config_t config;  // auto by default
+  // Scales advertised by Mutter for a 2560x1600 virtual monitor (Mutter 48).
+  const std::vector<double> supported {1.0, 1.25, 1.502347469329834, 1.748633861541748, 2.0};
+  EXPECT_DOUBLE_EQ(resolve_scale(config, 2560, supported), 1.502347469329834);
+  EXPECT_DOUBLE_EQ(resolve_scale(config, 1920, supported), 1.0);
+  EXPECT_DOUBLE_EQ(resolve_scale(config, 3840, supported), 2.0);
+  EXPECT_DOUBLE_EQ(resolve_scale(config, 2560, {}), 1.5);
+}
+
+TEST(VirtualDisplayScaleTest, FixedScaleWinsOverAuto) {
+  config_t config;
+  config.scale = 1.25;
+  EXPECT_DOUBLE_EQ(resolve_scale(config, 3840, {}), 1.25);
+  const std::vector<double> supported {1.0, 1.25, 1.502347469329834};
+  EXPECT_DOUBLE_EQ(resolve_scale(config, 2560, supported), 1.25);
+}
+
 #endif  // __linux__
