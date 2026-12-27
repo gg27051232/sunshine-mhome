@@ -514,7 +514,20 @@
     "wan_encryption_mode_2": "强制所有客户端使用",
     "wan_encryption_mode_desc": "在公网串流时是否启用加密。加密可能会降低串流性能，尤其是在性能较弱的主机和客户端上。",
     "web_ui_base_path": "Web 界面基础路径",
-    "web_ui_base_path_desc": "反向代理为Web UI服务的路径前缀，例如/sunshine/。代理必须向前移除前缀。 没有前缀的直接访问可以正常工作。留空则只能从根目录为Web UI服务。"
+    "web_ui_base_path_desc": "反向代理为Web UI服务的路径前缀，例如/sunshine/。代理必须向前移除前缀。 没有前缀的直接访问可以正常工作。留空则只能从根目录为Web UI服务。",
+    "virtual_display_options_header": "虚拟显示器选项（Sunshine 万家版）",
+    "virtual_display_mode": "虚拟屏模式",
+    "virtual_display_mode_off": "关闭",
+    "virtual_display_mode_follow_host": "跟随主机",
+    "virtual_display_mode_none": "无操作（捕获物理屏）",
+    "virtual_display_mode_activate": "激活目标显示器",
+    "virtual_display_mode_primary": "主屏串流",
+    "virtual_display_mode_secondary": "副屏串流",
+    "virtual_display_mode_exclusive": "仅启用指定显示器",
+    "virtual_display_mode_desc": "每次串流时虚拟屏与物理屏的组合方式。保存后下次连接生效。",
+    "virtual_display_scale": "虚拟屏缩放",
+    "virtual_display_scale_auto": "自动",
+    "virtual_display_scale_desc": "虚拟屏每次会话重建时应用的逻辑缩放（在 GNOME 设置里手动选的缩放不保留）。自动按串流宽度选档：≤1920→100%，1921–2559→125%，2560–3839→150%，≥3840→200%；175% 只作手动档。若 GNOME 不提供目标值，就近取支持的缩放。保存后下次连接生效。"
   },
   "index": {
     "permissions_missing_title": "Sunshine 需要权限",

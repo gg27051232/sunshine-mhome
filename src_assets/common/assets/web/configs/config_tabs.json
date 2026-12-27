@@ -59,6 +59,8 @@
       "dd_wa_hdr_toggle_delay": 0,
       "dd_config_revert_delay": 3000,
       "dd_config_revert_on_disconnect": "disabled",
+      "virtual_display_mode": "off",
+      "virtual_display_scale": "auto",
       "dd_mode_remapping": {
         "mixed": [],
         "resolution_only": [],

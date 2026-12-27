@@ -514,7 +514,20 @@
     "wan_encryption_mode_2": "Required for all clients",
     "wan_encryption_mode_desc": "This determines when encryption will be used when streaming over the Internet. Encryption can reduce streaming performance, particularly on less powerful hosts and clients.",
     "web_ui_base_path": "Web UI Base Path",
-    "web_ui_base_path_desc": "Path prefix under which a reverse proxy serves the Web UI, for example /sunshine/. The proxy must forward the prefix unchanged. Direct access without the prefix keeps working. Leave empty to serve the Web UI only from the root."
+    "web_ui_base_path_desc": "Path prefix under which a reverse proxy serves the Web UI, for example /sunshine/. The proxy must forward the prefix unchanged. Direct access without the prefix keeps working. Leave empty to serve the Web UI only from the root.",
+    "virtual_display_options_header": "Virtual display options (Sunshine MHome Edition)",
+    "virtual_display_mode": "Virtual display mode",
+    "virtual_display_mode_off": "Off",
+    "virtual_display_mode_follow_host": "Follow host",
+    "virtual_display_mode_none": "No-op (capture physical display)",
+    "virtual_display_mode_activate": "Activate target display",
+    "virtual_display_mode_primary": "Primary display streaming",
+    "virtual_display_mode_secondary": "Secondary display streaming",
+    "virtual_display_mode_exclusive": "Exclusive (only target display)",
+    "virtual_display_mode_desc": "How the virtual display is combined with physical displays for each stream. Changes take effect on the next connection.",
+    "virtual_display_scale": "Virtual display scale",
+    "virtual_display_scale_auto": "Auto",
+    "virtual_display_scale_desc": "Logical scale applied when the virtual display is created each session (a scale picked in GNOME settings does not persist). Auto picks by stream width: up to 1920 -> 100%, 1921-2559 -> 125%, 2560-3839 -> 150%, 3840 and above -> 200%. 175% is manual only. If GNOME does not offer the exact value, the nearest supported scale is used. Changes take effect on the next connection."
   },
   "index": {
     "permissions_missing_title": "Sunshine needs permissions",

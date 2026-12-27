@@ -257,6 +257,59 @@ function addRemappingEntry() {
     <template #freebsd>
     </template>
     <template #linux>
+      <div class="mb-3 accordion">
+        <div class="accordion-item">
+          <h2 class="accordion-header">
+            <button class="accordion-button" type="button" data-bs-toggle="collapse"
+                    data-bs-target="#panelsStayOpen-collapseVirtualDisplay">
+              {{ $t('config.virtual_display_options_header') }}
+            </button>
+          </h2>
+          <div id="panelsStayOpen-collapseVirtualDisplay" class="accordion-collapse collapse show"
+               aria-labelledby="panelsStayOpen-headingVirtualDisplay">
+            <div class="accordion-body">
+
+              <!-- Virtual display mode -->
+              <div class="mb-3">
+                <label for="virtual_display_mode" class="form-label">
+                  {{ $t('config.virtual_display_mode') }}
+                </label>
+                <select id="virtual_display_mode" class="form-select" v-model="config.virtual_display_mode">
+                  <option value="off">{{ $t('config.virtual_display_mode_off') }}</option>
+                  <option value="follow_host">{{ $t('config.virtual_display_mode_follow_host') }}</option>
+                  <option value="none">{{ $t('config.virtual_display_mode_none') }}</option>
+                  <option value="activate">{{ $t('config.virtual_display_mode_activate') }}</option>
+                  <option value="primary">{{ $t('config.virtual_display_mode_primary') }}</option>
+                  <option value="secondary">{{ $t('config.virtual_display_mode_secondary') }}</option>
+                  <option value="exclusive">{{ $t('config.virtual_display_mode_exclusive') }}</option>
+                </select>
+                <div class="form-text">
+                  {{ $t('config.virtual_display_mode_desc') }}
+                </div>
+              </div>
+
+              <!-- Virtual display scale -->
+              <div class="mb-3" v-if="config.virtual_display_mode !== 'off'">
+                <label for="virtual_display_scale" class="form-label">
+                  {{ $t('config.virtual_display_scale') }}
+                </label>
+                <select id="virtual_display_scale" class="form-select" v-model="config.virtual_display_scale">
+                  <option value="auto">{{ $t('config.virtual_display_scale_auto') }}</option>
+                  <option value="1">100%</option>
+                  <option value="1.25">125%</option>
+                  <option value="1.5">150%</option>
+                  <option value="1.75">175%</option>
+                  <option value="2">200%</option>
+                </select>
+                <div class="form-text">
+                  {{ $t('config.virtual_display_scale_desc') }}
+                </div>
+              </div>
+
+            </div>
+          </div>
+        </div>
+      </div>
     </template>
     <template #macos>
     </template>
