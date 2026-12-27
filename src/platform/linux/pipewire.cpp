@@ -1251,10 +1251,21 @@ namespace pipewire {
         spa_pod_builder_prop(b, SPA_FORMAT_VIDEO_modifier, SPA_POD_PROP_FLAG_MANDATORY | SPA_POD_PROP_FLAG_DONT_FIXATE);
         spa_pod_builder_push_choice(b, &modifier_frame, SPA_CHOICE_Enum, 0);
 
-        // Preferred value, we pick the first modifier be the preferred one
-        spa_pod_builder_long(b, modifiers[0]);
-        for (uint32_t i = 0; i < n_modifiers; i++) {
-          spa_pod_builder_long(b, modifiers[i]);
+        if (exact_size_) {
+          // Virtual displays (Sunshine MHome Edition): Mutter allocates the
+          // RecordVirtual buffers itself. Offering the full EGL modifier
+          // list lets it pick a tiled modifier that NVIDIA EGL then refuses
+          // to import (EGL_BAD_ACCESS), freezing the stream in an encoder
+          // reinit loop. Linear buffers import reliably, so offer only
+          // DRM_FORMAT_MOD_LINEAR for virtual displays.
+          spa_pod_builder_long(b, 0);
+          spa_pod_builder_long(b, 0);
+        } else {
+          // Preferred value, we pick the first modifier be the preferred one
+          spa_pod_builder_long(b, modifiers[0]);
+          for (uint32_t i = 0; i < n_modifiers; i++) {
+            spa_pod_builder_long(b, modifiers[i]);
+          }
         }
 
         spa_pod_builder_pop(b, &modifier_frame);
@@ -1515,6 +1526,7 @@ namespace pipewire {
       }
 
       BOOST_LOG(info) << "[pipewire] Video format: "sv << d->format.info.raw.format;
+      BOOST_LOG(info) << "[pipewire] DMA-BUF modifier: "sv << d->format.info.raw.modifier;
       BOOST_LOG(info) << "[pipewire] Size: "sv << d->format.info.raw.size.width << "x"sv << d->format.info.raw.size.height;
       BOOST_LOG(info) << "[pipewire] Color primaries: "sv << d->format.info.raw.color_primaries;
       BOOST_LOG(info) << "[pipewire] Transfer function: "sv << d->format.info.raw.transfer_function;
