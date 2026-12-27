@@ -708,7 +708,11 @@ namespace {
       VD_LOG(error) << "[vdisplay] Unexpected GetCurrentState reply type: "sv << g_variant_get_type_string(reply.variant);
       return std::nullopt;
     }
-    g_variant_get(reply.variant, "(ua((ssss)a(siiddada{sv})a{sv})a(iiduba(ssss)a{sv})a{sv})", &state.serial, &monitors_iter, &logicals_iter, &properties);
+    // Property dictionaries are captured with @a{sv}: plain a{sv} in
+    // g_variant_get yields a GVariantIter*, and unreffing that as a
+    // GVariant corrupts the heap (observed as a serialiser assertion
+    // crash on the first stream).
+    g_variant_get(reply.variant, "(ua((ssss)a(siiddada{sv})a{sv})a(iiduba(ssss)a{sv})@a{sv})", &state.serial, &monitors_iter, &logicals_iter, &properties);
     if (properties) {
       g_variant_unref(properties);
     }
@@ -733,7 +737,7 @@ namespace {
       const char *serial = nullptr;
       GVariantIter *modes_iter = nullptr;
       GVariant *monitor_props = nullptr;
-      g_variant_get(monitor.variant, "((ssss)a(siiddada{sv})a{sv})", &connector, &vendor, &product, &serial, &modes_iter, &monitor_props);
+      g_variant_get(monitor.variant, "((ssss)a(siiddada{sv})@a{sv})", &connector, &vendor, &product, &serial, &modes_iter, &monitor_props);
       parsed.connector = connector ? connector : "";
       if (monitor_props) {
         g_variant_unref(monitor_props);
@@ -749,7 +753,7 @@ namespace {
           double preferred_scale = 0;
           GVariantIter *scales_iter = nullptr;
           GVariant *mode_props = nullptr;
-          g_variant_get(mode.variant, "(siiddada{sv})", &mode_id, &width, &height, &refresh, &preferred_scale, &scales_iter, &mode_props);
+          g_variant_get(mode.variant, "(siiddad@a{sv})", &mode_id, &width, &height, &refresh, &preferred_scale, &scales_iter, &mode_props);
           if (scales_iter) {
             g_variant_iter_free(scales_iter);
           }
@@ -784,7 +788,7 @@ namespace {
       gboolean primary = FALSE;
       GVariantIter *refs_iter = nullptr;
       GVariant *logical_props = nullptr;
-      g_variant_get(logical.variant, "(iiduba(ssss)a{sv})", &parsed.x, &parsed.y, &parsed.scale, &parsed.transform, &primary, &refs_iter, &logical_props);
+      g_variant_get(logical.variant, "(iiduba(ssss)@a{sv})", &parsed.x, &parsed.y, &parsed.scale, &parsed.transform, &primary, &refs_iter, &logical_props);
       parsed.primary = primary != FALSE;
       if (logical_props) {
         g_variant_unref(logical_props);
