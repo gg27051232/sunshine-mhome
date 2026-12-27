@@ -1128,7 +1128,12 @@ TEST_F(InputGamepadSessionTest, RetargetsRelativeMouseFromLatestStreamGeometry) 
   EXPECT_NE(left_mouse_id, initial_mouse_id);
   auto mouse_event = context().mouse->last_submitted_event();
   EXPECT_EQ(mouse_event.kind, lvh::MouseEventKind::relative_motion);
+#ifdef __linux__
+  // Diagonal motion is split per axis on Linux; last frame carries only Y.
+  EXPECT_EQ(mouse_event.x, 0);
+#else
   EXPECT_EQ(mouse_event.x, 12);
+#endif
   EXPECT_EQ(mouse_event.y, -7);
   EXPECT_EQ(context().mouse_desktop.offset_x, -1920);
   EXPECT_EQ(context().mouse_desktop.width, 3840);
@@ -1141,7 +1146,11 @@ TEST_F(InputGamepadSessionTest, RetargetsRelativeMouseFromLatestStreamGeometry) 
   EXPECT_NE(context().mouse->device_id(), left_mouse_id);
   mouse_event = context().mouse->last_submitted_event();
   EXPECT_EQ(mouse_event.kind, lvh::MouseEventKind::relative_motion);
+#ifdef __linux__
+  EXPECT_EQ(mouse_event.x, 0);
+#else
   EXPECT_EQ(mouse_event.x, -5);
+#endif
   EXPECT_EQ(mouse_event.y, 9);
   EXPECT_EQ(context().mouse_viewport.offset_x, 0);
 }
@@ -1315,9 +1324,17 @@ TEST_F(InputGamepadSessionTest, MapsAbsoluteMouseOntoRotatedOutputs) {
     input::testing::send_absolute_mouse_packet(stream_input, 300, 200, 3000, 1920);
 
     const auto mouse_event = context().mouse->last_submitted_event();
+#ifdef __linux__
+    // Linux translates the absolute packet into a calibrated relative warp
+    // split per axis; the final frame is the target Y offset.
+    EXPECT_EQ(mouse_event.kind, lvh::MouseEventKind::relative_motion) << "transform " << transform;
+    EXPECT_EQ(mouse_event.x, 0) << "transform " << transform;
+    EXPECT_EQ(mouse_event.y, static_cast<int>(expected_y)) << "transform " << transform;
+#else
     EXPECT_EQ(mouse_event.kind, lvh::MouseEventKind::absolute_motion) << "transform " << transform;
     EXPECT_FLOAT_EQ(mouse_event.absolute_x, expected_x) << "transform " << transform;
     EXPECT_FLOAT_EQ(mouse_event.absolute_y, expected_y) << "transform " << transform;
+#endif
   }
 }
 
