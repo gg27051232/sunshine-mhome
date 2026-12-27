@@ -44,6 +44,9 @@ namespace vdisplay {
       }
       out_pipewire_fd = -1;
       out_pipewire_node = *node;
+      // The virtual monitor's mode follows the negotiated stream size;
+      // a size range would let Mutter settle on its 1280x720 default.
+      this->pipewire.set_exact_size(true);
       const auto mode = virtual_display::active_mode();
       this->output_name = virtual_display::virtual_connector();
       if (this->output_name.empty()) {

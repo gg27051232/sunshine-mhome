@@ -910,9 +910,12 @@ namespace {
    * @brief Pick the mode id on a monitor closest to the desired mode.
    * @param monitor Monitor with its available modes.
    * @param desired Desired dimensions and refresh.
-   * @return Exact mode id when available; otherwise a synthesized id for
-   *         virtual monitors (Mutter accepts custom modes there) or the
-   *         closest advertised mode for physical monitors.
+   * @return Exact mode id when available; empty for virtual monitors whose
+   *         negotiated mode has not appeared yet (Mutter rejects synthesized
+   *         mode ids, verified on Mutter 48: the virtual monitor only
+   *         advertises the mode matching the PipeWire stream size, so the
+   *         caller must wait and retry); otherwise the closest advertised
+   *         mode for physical monitors.
    */
   std::string pick_mode_id(const mutter_monitor_t &monitor, const virtual_display::display_mode_t &desired) {
     for (const auto &[id, dimensions] : monitor.modes) {
@@ -921,9 +924,7 @@ namespace {
       }
     }
     if (is_virtual_connector(monitor.connector)) {
-      char buffer[64];
-      std::snprintf(buffer, sizeof(buffer), "%dx%d@%.3f", desired.width, desired.height, desired.refresh_mhz / 1000.0);
-      return buffer;
+      return {};
     }
     std::string best_id = monitor.preferred_mode_id;
     long best_score = -1;
@@ -961,6 +962,11 @@ namespace {
       if (monitor.connector == target_connector) {
         target_mode_id = pick_mode_id(monitor, mode);
       }
+    }
+    if (target_mode_id.empty()) {
+      // Virtual monitor has not negotiated the desired mode yet; the
+      // layout watcher retries until it appears (empty layout = not ready).
+      return {};
     }
 
     if (effective_mode == virtual_display::mode_e::exclusive) {
@@ -1135,6 +1141,10 @@ namespace {
       if (!mode_known) {
         mode_id = pick_mode_id(*monitor_it, entry.mode);
       }
+      if (mode_id.empty()) {
+        VD_LOG(warning) << "[vdisplay] Snapshot monitor "sv << entry.connector << " has no usable mode, skipping"sv;
+        continue;
+      }
       logical_config_t logical;
       logical.x = entry.x;
       logical.y = entry.y;
@@ -1196,8 +1206,11 @@ namespace {
    * @brief Apply the session layout once the virtual monitor is visible in DisplayConfig.
    *
    * The virtual monitor materializes only after a PipeWire consumer connects
-   * (verified on the target machine), so this runs from a watcher thread and
-   * polls until the connector appears or the deadline passes.
+   * (verified on the target machine), and its advertised mode follows the
+   * negotiated stream size, so this runs from a watcher thread and polls
+   * until the connector offers the desired mode and the layout applies, or
+   * the deadline passes. A failed apply is retried: the mode list lags the
+   * stream negotiation by a moment.
    *
    * @param deadline Stop polling after this time.
    */
@@ -1215,15 +1228,17 @@ namespace {
               int x = 0;
               int y = 0;
               const auto logicals = build_session_layout(*display, monitor.connector, state.config, state.effective_mode, state.active_mode, x, y);
+              if (logicals.empty()) {
+                continue;  // Desired mode not advertised yet; keep polling.
+              }
               if (apply_layout(display->serial, logicals, 5000)) {
                 state.virtual_connector = monitor.connector;
                 state.active_x = x;
                 state.active_y = y;
                 VD_LOG(info) << "[vdisplay] Virtual display "sv << monitor.connector << " active at "sv << state.active_mode.width << "x"sv << state.active_mode.height << "@"sv << (state.active_mode.refresh_mhz / 1000.0) << " position "sv << x << ","sv << y;
-              } else {
-                VD_LOG(error) << "[vdisplay] Failed to apply virtual display layout"sv;
+                return;
               }
-              return;
+              VD_LOG(warning) << "[vdisplay] Failed to apply virtual display layout, retrying"sv;
             }
           }
         }
@@ -1566,7 +1581,7 @@ namespace virtual_display {
       int x = 0;
       int y = 0;
       const auto logicals = build_session_layout(*display, target_connector, config, effective_mode, state.active_mode, x, y);
-      if (!apply_layout(display->serial, logicals, remaining_ms())) {
+      if (logicals.empty() || !apply_layout(display->serial, logicals, remaining_ms())) {
         return fail("ApplyMonitorsConfig for physical target");
       }
       state.virtual_connector = target_connector;

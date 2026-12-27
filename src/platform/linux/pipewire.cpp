@@ -1168,6 +1168,20 @@ namespace pipewire {
       negotiate_maxframerate_ = negotiate_maxframerate;
     }
 
+    /**
+     * @brief Set whether the capture size is negotiated as an exact size.
+     *
+     * Virtual displays take their mode from the negotiated stream size:
+     * offering a size range lets Mutter fixate on its 1280x720 default
+     * instead of the requested client size, so the virtual display backend
+     * requests the exact size (Sunshine MHome Edition).
+     *
+     * @param exact_size True to offer only the requested size.
+     */
+    void set_exact_size(bool exact_size) {
+      exact_size_ = exact_size;
+    }
+
     inline static std::atomic prefer_pipewire_pts {false};  ///< Whether the session should directly passthrough Pipewire pts metadata for client pacing.
     inline static std::atomic negotiate_variable_rate {true};  ///< Whether the session should request variable rate (maxFrameRate = 0/1) capture.
 
@@ -1194,6 +1208,7 @@ namespace pipewire {
     uint32_t node;
     uint64_t object_serial;
     bool negotiate_maxframerate_ = true;
+    bool exact_size_ = false;  ///< Negotiate the exact requested size instead of a range (virtual displays).
 
     struct spa_pod *build_format_parameter(struct spa_pod_builder *b, uint32_t width, uint32_t height, AVRational target_framerate, int32_t format, uint64_t *modifiers, int n_modifiers) {
       struct spa_pod_frame object_frame;
@@ -1213,7 +1228,11 @@ namespace pipewire {
       spa_pod_builder_add(b, SPA_FORMAT_mediaType, SPA_POD_Id(SPA_MEDIA_TYPE_video), 0);
       spa_pod_builder_add(b, SPA_FORMAT_mediaSubtype, SPA_POD_Id(SPA_MEDIA_SUBTYPE_raw), 0);
       spa_pod_builder_add(b, SPA_FORMAT_VIDEO_format, SPA_POD_Id(format), 0);
-      spa_pod_builder_add(b, SPA_FORMAT_VIDEO_size, SPA_POD_CHOICE_RANGE_Rectangle(&sizes[0], &sizes[1], &sizes[2]), 0);
+      if (exact_size_) {
+        spa_pod_builder_add(b, SPA_FORMAT_VIDEO_size, SPA_POD_Rectangle(&sizes[0]), 0);
+      } else {
+        spa_pod_builder_add(b, SPA_FORMAT_VIDEO_size, SPA_POD_CHOICE_RANGE_Rectangle(&sizes[0], &sizes[1], &sizes[2]), 0);
+      }
       if (negotiate_maxframerate_) {
         // Always request variable rate (0, 1) for framerate when populating maxFramerate with default,min,max values
         spa_pod_builder_add(b, SPA_FORMAT_VIDEO_framerate, SPA_POD_Fraction(&framerates[1]), 0);
