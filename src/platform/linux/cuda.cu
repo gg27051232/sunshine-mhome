@@ -397,7 +397,10 @@ namespace cuda {
   }
 
   int sws_t::load_ram(platf::img_t &img, cudaArray_t array) {
-    return CU_CHECK_IGNORE(cudaMemcpy2DToArray(array, 0, 0, img.data, img.row_pitch, img.width * img.pixel_pitch, img.height, cudaMemcpyHostToDevice), "Couldn't copy to cuda array");
+    // A producer reporting an undersized stride must not reach CUDA as an
+    // invalid pitch; packed rows are the only sane fallback.
+    const int pitch = img.row_pitch >= img.width * img.pixel_pitch ? img.row_pitch : img.width * img.pixel_pitch;
+    return CU_CHECK_IGNORE(cudaMemcpy2DToArray(array, 0, 0, img.data, pitch, img.width * img.pixel_pitch, img.height, cudaMemcpyHostToDevice), "Couldn't copy to cuda array");
   }
 
 #ifdef SUNSHINE_TESTS

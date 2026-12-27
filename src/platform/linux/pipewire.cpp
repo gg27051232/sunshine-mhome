@@ -1371,19 +1371,42 @@ namespace pipewire {
       // 3. Optimized Path: Software/MemPtr
       else if (b->buffer->datas[0].data != nullptr) {
         size_t size = b->buffer->datas[0].chunk->size;
+        const size_t offset = b->buffer->datas[0].chunk->offset;
 
         // Perform the copy to the BACK buffer while NOT holding the lock
         if (d->back_buffer->size() < size) {
           d->back_buffer->resize(size);
         }
-        std::memcpy(d->back_buffer->data(), b->buffer->datas[0].data, size);
+        std::memcpy(d->back_buffer->data(), static_cast<const uint8_t *>(b->buffer->datas[0].data) + offset, size);
 
         {
           // Lock only for the pointer swap and state update
           std::scoped_lock lock(d->frame_mutex);
           std::swap(d->front_buffer, d->back_buffer);
 
-          d->local_stride = b->buffer->datas[0].chunk->stride;
+          // Mutter's RecordVirtual memory buffers may report a zero or
+          // undersized chunk stride; CUDA rejects such a pitch outright
+          // (cudaErrorInvalidPitchValue). Derive the real stride from the
+          // chunk size and negotiated height when the reported one cannot
+          // hold a full row (Sunshine MHome Edition).
+          const int64_t reported = b->buffer->datas[0].chunk->stride;
+          const uint32_t width = d->format.info.raw.size.width;
+          const uint32_t height = d->format.info.raw.size.height;
+          const size_t bpp = (d->format.info.raw.format == SPA_VIDEO_FORMAT_NV12) ? 1 : 4;
+          size_t stride = reported > 0 ? static_cast<size_t>(reported) : 0;
+          if (stride < static_cast<size_t>(width) * bpp) {
+            stride = (height > 0 && size % height == 0 && size / height >= static_cast<size_t>(width) * bpp) ?
+                       size / height :
+                       static_cast<size_t>(width) * bpp;
+          }
+          static std::atomic<bool> stride_logged {false};
+          if (!stride_logged.exchange(true)) {
+            BOOST_LOG(info) << "[pipewire] memory buffer chunk: type "sv << b->buffer->datas[0].type
+                            << " size "sv << size << " offset "sv << offset
+                            << " reported stride "sv << reported << " effective stride "sv << stride
+                            << " for "sv << width << "x"sv << height;
+          }
+          d->local_stride = stride;
           d->frame_ready = true;
           d->current_buffer = b;
         }
