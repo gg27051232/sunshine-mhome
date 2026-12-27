@@ -401,4 +401,76 @@ namespace virtual_display {
    * @return True when a session is active and the position is known.
    */
   bool active_position(int &x, int &y);
+
+  /**
+   * @brief Whether Mutter RemoteDesktop input injection is live for this session.
+   *
+   * Input injection follows the route GNOME's own remote desktop stack
+   * (gnome-remote-desktop, Selkies) uses for RecordVirtual streams: a
+   * RemoteDesktop session bound to the ScreenCast session, with pointer and
+   * keyboard events delivered through its Notify methods. That is the
+   * mechanism Mutter designed for virtual monitors; uinput devices created
+   * before the virtual output materializes may be bound to no output and
+   * never move the pointer (measured on Mutter 48). When this returns
+   * false, callers fall back to the uinput backend.
+   *
+   * @return True when a bound RemoteDesktop session is started.
+   */
+  [[nodiscard]] bool rd_input_available();
+
+  /**
+   * @brief Inject absolute pointer motion on the virtual stream.
+   * @param x Stream-relative x coordinate in logical pixels.
+   * @param y Stream-relative y coordinate in logical pixels.
+   * @return True when the notification was sent.
+   */
+  bool rd_notify_pointer_absolute(double x, double y);
+
+  /**
+   * @brief Inject relative pointer motion.
+   * @param delta_x Horizontal delta in logical pixels.
+   * @param delta_y Vertical delta in logical pixels.
+   * @return True when the notification was sent.
+   */
+  bool rd_notify_pointer_relative(double delta_x, double delta_y);
+
+  /**
+   * @brief Inject a pointer button press or release.
+   * @param evdev_button Evdev button code, e.g. 272 for BTN_LEFT.
+   * @param pressed True for press, false for release.
+   * @return True when the notification was sent.
+   */
+  bool rd_notify_pointer_button(int evdev_button, bool pressed);
+
+  /**
+   * @brief Inject a discrete pointer axis step (scroll wheel).
+   * @param axis Axis: 0 vertical, 1 horizontal.
+   * @param steps Discrete steps; sign follows the evdev wheel convention.
+   * @return True when the notification was sent.
+   */
+  bool rd_notify_pointer_axis_discrete(int axis, int steps);
+
+  /**
+   * @brief Inject a keyboard key by evdev keycode.
+   * @param evdev_keycode Evdev key code, e.g. 30 for KEY_A.
+   * @param pressed True for press, false for release.
+   * @return True when the notification was sent.
+   */
+  bool rd_notify_keyboard_keycode(uint32_t evdev_keycode, bool pressed);
+
+  /**
+   * @brief Map a Windows virtual-key code to an evdev keycode.
+   *
+   * The mapping is the standard PC keyboard correspondence used by evdev
+   * (KEY_* codes from linux/input-event-codes.h).
+   *
+   * @param vk Windows virtual-key code from the client packet.
+   * @param extended Whether the client flagged an extended key.
+   * @return Evdev keycode, or nullopt when unmapped.
+   *
+   * @examples
+   * const auto code {evdev_keycode_from_vk(0x41, false)};  // KEY_A = 30
+   * @examples_end
+   */
+  [[nodiscard]] std::optional<uint32_t> evdev_keycode_from_vk(uint16_t vk, bool extended);
 }  // namespace virtual_display

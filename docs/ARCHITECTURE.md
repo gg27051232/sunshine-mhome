@@ -2,6 +2,11 @@
 
 本文档基于对官方 Sunshine 上游代码的只读分析，记录虚拟显示器模块的挂载点、捕获路径、构建依赖与配置设计。目标环境：Debian 13 + GNOME Wayland + NVIDIA。
 
+
+## 项目原则：先借现成实现，自己发明是最后选项
+
+遇到问题先找现成实现：上游 Sunshine、基地版、Zenith、GNOME/Mutter 官方机制、gnome-remote-desktop、Selkies 等同类项目怎么做，能借鉴就借鉴（同为 GPL-3.0，注明出处），自己发明创造是最后选项。输入注入就是教训：uinput 虚拟设备在虚拟输出物化前创建会被 Mutter 绑到无输出，指针不动，校准/翻译等补丁修了多轮无效；GNOME 官方远程桌面栈对 RecordVirtual 的设计路线是 Mutter RemoteDesktop Notify 注入，换过去一次通。
+
 ## 1. 上游现状（与虚拟屏相关的部分）
 
 ### 1.1 display_device 接口层

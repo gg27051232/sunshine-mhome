@@ -27,6 +27,9 @@
 
 // local includes
 #include "src/config.h"
+#ifdef __linux__
+  #include "src/platform/linux/virtual_display.h"
+#endif
 #include "src/logging.h"
 #include "virtualhid_input.h"
 
@@ -1039,6 +1042,14 @@ namespace platf::virtualhid {
   }
 
   void move_mouse(input_context_t &context, int delta_x, int delta_y) {
+#ifdef __linux__
+    // Mutter RemoteDesktop injection is the designed path for virtual
+    // monitors (gnome-remote-desktop route); uinput is the fallback.
+    if (virtual_display::rd_input_available() &&
+        virtual_display::rd_notify_pointer_relative(delta_x, delta_y)) {
+      return;
+    }
+#endif
     move_relative_split(context, delta_x, delta_y, "submit libvirtualhid mouse movement"sv);
   }
 
@@ -1065,6 +1076,17 @@ namespace platf::virtualhid {
   }
 
   void abs_mouse(input_context_t &context, const touch_port_t &touch_port, float x, float y) {
+#ifdef __linux__
+    if (virtual_display::rd_input_available()) {
+      // Stream-relative logical coordinates: the client packet is in
+      // desktop logical space, the streamed viewport offset comes off.
+      const double stream_x = static_cast<double>(x) - touch_port.offset_x;
+      const double stream_y = static_cast<double>(y) - touch_port.offset_y;
+      if (virtual_display::rd_notify_pointer_absolute(stream_x, stream_y)) {
+        return;
+      }
+    }
+#endif
     if (!context.mouse) {
       return;
     }
@@ -1137,6 +1159,19 @@ namespace platf::virtualhid {
   }
 
   void button_mouse(input_context_t &context, int button, bool release) {
+#ifdef __linux__
+    if (virtual_display::rd_input_available()) {
+      // Evdev button codes (linux/input-event-codes.h).
+      const int evdev_button = button == BUTTON_LEFT ? 272 :
+                               button == BUTTON_MIDDLE ? 274 :
+                               button == BUTTON_RIGHT ? 273 :
+                               button == BUTTON_X1 ? 275 :
+                               button == BUTTON_X2 ? 276 : 0;
+      if (evdev_button != 0 && virtual_display::rd_notify_pointer_button(evdev_button, !release)) {
+        return;
+      }
+    }
+#endif
     if (context.mouse) {
       const auto converted = mouse_button(button);
       if (!converted) {
@@ -1166,18 +1201,51 @@ namespace platf::virtualhid {
   }
 
   void scroll(input_context_t &context, int high_res_distance) {
+#ifdef __linux__
+    if (virtual_display::rd_input_available()) {
+      // High-resolution distance uses 120 units per wheel notch, positive
+      // up; Mutter discrete axis steps are positive down. Accumulate the
+      // remainder so fine scrolling is not lost.
+      static std::atomic<int> remainder {0};
+      const int total = remainder.fetch_add(high_res_distance) + high_res_distance;
+      const int steps = total / 120;
+      remainder.store(total - steps * 120);
+      if (steps == 0 || virtual_display::rd_notify_pointer_axis_discrete(0, -steps)) {
+        return;
+      }
+    }
+#endif
     if (context.mouse) {
       log_failure("submit libvirtualhid vertical scroll"sv, context.mouse->vertical_scroll(high_res_distance));
     }
   }
 
   void hscroll(input_context_t &context, int high_res_distance) {
+#ifdef __linux__
+    if (virtual_display::rd_input_available()) {
+      static std::atomic<int> remainder {0};
+      const int total = remainder.fetch_add(high_res_distance) + high_res_distance;
+      const int steps = total / 120;
+      remainder.store(total - steps * 120);
+      if (steps == 0 || virtual_display::rd_notify_pointer_axis_discrete(1, steps)) {
+        return;
+      }
+    }
+#endif
     if (context.mouse) {
       log_failure("submit libvirtualhid horizontal scroll"sv, context.mouse->horizontal_scroll(high_res_distance));
     }
   }
 
   void keyboard_update(input_context_t &context, std::uint16_t modcode, bool release, std::uint8_t flags, bool extended) {
+#ifdef __linux__
+    if (virtual_display::rd_input_available()) {
+      if (const auto evdev = virtual_display::evdev_keycode_from_vk(modcode, extended);
+          evdev && virtual_display::rd_notify_keyboard_keycode(*evdev, !release)) {
+        return;
+      }
+    }
+#endif
     if (context.keyboard) {
       log_failure("submit libvirtualhid keyboard input"sv, context.keyboard->submit(keyboard_event(modcode, release, flags, extended)));
     }

@@ -67,6 +67,8 @@ namespace {
 
   constexpr const char *SCREENCAST_NAME = "org.gnome.Mutter.ScreenCast";
   constexpr const char *SCREENCAST_PATH = "/org/gnome/Mutter/ScreenCast";
+  constexpr const char *REMOTE_DESKTOP_NAME = "org.gnome.Mutter.RemoteDesktop";
+  constexpr const char *REMOTE_DESKTOP_PATH = "/org/gnome/Mutter/RemoteDesktop";
   constexpr const char *DISPLAY_CONFIG_NAME = "org.gnome.Mutter.DisplayConfig";
   constexpr const char *DISPLAY_CONFIG_PATH = "/org/gnome/Mutter/DisplayConfig";
 
@@ -632,6 +634,10 @@ namespace {
     GDBusConnection *connection = nullptr;  ///< Session bus connection, owned.
     std::string session_path;  ///< Mutter ScreenCast session object path.
     std::string stream_path;  ///< Mutter ScreenCast stream object path.
+    std::string rd_session_path;  ///< Mutter RemoteDesktop session object path, empty when input injection is unavailable.
+    std::atomic<bool> rd_input_live {false};  ///< RemoteDesktop session started; Notify injection may be used without the mutex.
+    std::atomic<double> rd_last_abs_x {-1.0};  ///< Last absolute x sent, for coalescing duplicate packets.
+    std::atomic<double> rd_last_abs_y {-1.0};  ///< Last absolute y sent, for coalescing duplicate packets.
     std::atomic<bool> layout_watcher_stop {false};  ///< Stops the deferred-layout watcher thread.
     std::thread layout_watcher;  ///< Applies the layout once the virtual monitor materializes.
   };
@@ -1218,12 +1224,63 @@ namespace {
    */
   void stop_screencast_session() {
     auto &state = module_state();
+    state.rd_input_live.store(false);
+    if (!state.rd_session_path.empty()) {
+      // Stopping the RemoteDesktop session also stops the bound ScreenCast
+      // session; this is the teardown gnome-remote-desktop uses.
+      dbus_call(REMOTE_DESKTOP_NAME, state.rd_session_path, "org.gnome.Mutter.RemoteDesktop.Session", "Stop", nullptr, 5000);
+      state.rd_session_path.clear();
+    }
     if (!state.session_path.empty()) {
       dbus_call(SCREENCAST_NAME, state.session_path, "org.gnome.Mutter.ScreenCast.Session", "Stop", nullptr, 5000);
       state.session_path.clear();
       state.stream_path.clear();
     }
     state.node_id.reset();
+  }
+
+  /**
+   * @brief Send a no-reply Notify call to the RemoteDesktop session.
+   *
+   * Pointer packets arrive at up to the client frame rate; a synchronous
+   * D-Bus round trip per packet would add latency and can stall the input
+   * thread, so notifications are sent with NO_REPLY_EXPECTED and never
+   * block. The session path and stream path are read under the mutex, the
+   * send itself happens outside it.
+   *
+   * @param method Notify method name on the RemoteDesktop session.
+   * @param parameters Parameters variant, consumed by the call.
+   * @return True when the message was handed to the bus.
+   */
+  bool rd_notify(const char *method, GVariant *parameters) {
+    auto &state = module_state();
+    std::string rd_path;
+    {
+      std::lock_guard lock {state.mutex};
+      if (!state.rd_input_live.load() || state.rd_session_path.empty()) {
+        if (parameters) {
+          g_variant_unref(parameters);
+        }
+        return false;
+      }
+      rd_path = state.rd_session_path;
+    }
+    auto *connection = bus_connection();
+    if (!connection) {
+      if (parameters) {
+        g_variant_unref(parameters);
+      }
+      return false;
+    }
+    g_autoptr(GDBusMessage) message = g_dbus_message_new_method_call(REMOTE_DESKTOP_NAME, rd_path.c_str(), "org.gnome.Mutter.RemoteDesktop.Session", method);
+    g_dbus_message_set_body(message, parameters);
+    g_dbus_message_set_flags(message, G_DBUS_MESSAGE_FLAGS_NO_REPLY_EXPECTED);
+    gerror_t gerror;
+    const bool sent = g_dbus_connection_send_message(connection, message, G_DBUS_SEND_MESSAGE_FLAGS_NONE, nullptr, &gerror.error);
+    if (!sent) {
+      VD_LOG(warning) << "[vdisplay] RemoteDesktop "sv << method << " send failed: "sv << gerror.message();
+    }
+    return sent;
   }
 
   /**
@@ -1687,13 +1744,53 @@ namespace virtual_display {
       return true;
     }
 
-    // 2. Create the Mutter ScreenCast session and virtual stream.
+    // 2. Create the Mutter RemoteDesktop session first and bind the
+    //    ScreenCast session to it, the way gnome-remote-desktop does:
+    //    RemoteDesktop.CreateSession, read its SessionId, pass it as
+    //    remote-desktop-session-id to ScreenCast.CreateSession, then start
+    //    only the RemoteDesktop session. Input then arrives through the
+    //    RemoteDesktop Notify methods, which Mutter designed for
+    //    RecordVirtual streams. When RemoteDesktop is unavailable the
+    //    session degrades to capture-only and input falls back to uinput.
     std::string session_path;
     std::string stream_path;
     {
       std::lock_guard lock {state.mutex};
+      std::string rd_session_id;
+      // Introspection probe: only bind when the interface is present.
+      if (const auto probe = dbus_call(REMOTE_DESKTOP_NAME, REMOTE_DESKTOP_PATH, "org.freedesktop.DBus.Introspectable", "Introspect", nullptr, remaining_ms()); probe) {
+        if (const auto rd_reply = dbus_call(REMOTE_DESKTOP_NAME, REMOTE_DESKTOP_PATH, REMOTE_DESKTOP_NAME, "CreateSession", nullptr, remaining_ms()); rd_reply) {
+          const char *rd_path = nullptr;
+          g_variant_get(rd_reply.variant, "(o)", &rd_path);
+          state.rd_session_path = rd_path ? rd_path : "";
+          if (!state.rd_session_path.empty()) {
+            if (const auto id_reply = dbus_call(REMOTE_DESKTOP_NAME, state.rd_session_path, "org.freedesktop.DBus.Properties", "Get", g_variant_new("(ss)", "org.gnome.Mutter.RemoteDesktop.Session", "SessionId"), remaining_ms()); id_reply) {
+              GVariant *id_value = nullptr;
+              g_variant_get(id_reply.variant, "(v)", &id_value);
+              if (id_value) {
+                rd_session_id = g_variant_get_string(id_value, nullptr);
+                g_variant_unref(id_value);
+              }
+            }
+          }
+          if (rd_session_id.empty()) {
+            VD_LOG(warning) << "[vdisplay] RemoteDesktop session has no SessionId; input falls back to uinput"sv;
+            dbus_call(REMOTE_DESKTOP_NAME, state.rd_session_path, "org.gnome.Mutter.RemoteDesktop.Session", "Stop", nullptr, 5000);
+            state.rd_session_path.clear();
+          } else {
+            VD_LOG(info) << "[vdisplay] RemoteDesktop session bound for input injection"sv;
+          }
+        } else {
+          VD_LOG(warning) << "[vdisplay] RemoteDesktop CreateSession failed; input falls back to uinput"sv;
+        }
+      } else {
+        VD_LOG(warning) << "[vdisplay] RemoteDesktop interface unavailable; input falls back to uinput"sv;
+      }
       GVariantBuilder props_builder;
       g_variant_builder_init(&props_builder, G_VARIANT_TYPE("a{sv}"));
+      if (!rd_session_id.empty()) {
+        g_variant_builder_add(&props_builder, "{sv}", "remote-desktop-session-id", g_variant_new_string(rd_session_id.c_str()));
+      }
       const auto reply = dbus_call(SCREENCAST_NAME, SCREENCAST_PATH, SCREENCAST_NAME, "CreateSession", g_variant_new("(a{sv})", &props_builder), remaining_ms());
       if (!reply) {
         // A locked GNOME session inhibits ScreenCast creation; surface it
@@ -1748,10 +1845,22 @@ namespace virtual_display {
         &context,
         nullptr
       );
-      const auto started = dbus_call(SCREENCAST_NAME, session_path, "org.gnome.Mutter.ScreenCast.Session", "Start", nullptr, remaining_ms());
+      // Start only the RemoteDesktop session when bound: it starts the
+      // bound ScreenCast session itself (verified on Mutter 48, the
+      // PipeWireStreamAdded signal arrives the same way). Starting both
+      // is an error.
+      const bool rd_bound = !state.rd_session_path.empty();
+      const auto started = rd_bound ?
+                             dbus_call(REMOTE_DESKTOP_NAME, state.rd_session_path, "org.gnome.Mutter.RemoteDesktop.Session", "Start", nullptr, remaining_ms()) :
+                             dbus_call(SCREENCAST_NAME, session_path, "org.gnome.Mutter.ScreenCast.Session", "Start", nullptr, remaining_ms());
       if (!started) {
         g_dbus_connection_signal_unsubscribe(connection, subscription);
         return fail("Start");
+      }
+      if (rd_bound) {
+        state.rd_input_live.store(true);
+        state.rd_last_abs_x.store(-1.0);
+        state.rd_last_abs_y.store(-1.0);
       }
       auto *main_context = g_main_context_default();
       while (!node_id && std::chrono::steady_clock::now() < deadline) {
@@ -1857,5 +1966,164 @@ namespace virtual_display {
     x = module.active_x;
     y = module.active_y;
     return true;
+  }
+
+  bool rd_input_available() {
+    return module_state().rd_input_live.load();
+  }
+
+  bool rd_notify_pointer_absolute(double x, double y) {
+    auto &state = module_state();
+    // Coalesce duplicate packets: clients resend the same absolute
+    // position every frame even when the cursor is still.
+    if (state.rd_last_abs_x.load() == x && state.rd_last_abs_y.load() == y) {
+      return true;
+    }
+    std::string stream_path;
+    {
+      std::lock_guard lock {state.mutex};
+      stream_path = state.stream_path;
+    }
+    if (stream_path.empty()) {
+      return false;
+    }
+    // Signature is (sdd): the stream path travels as a string, verified
+    // against Mutter 48 (an object-path variant is rejected).
+    if (!rd_notify("NotifyPointerMotionAbsolute", g_variant_new("(sdd)", stream_path.c_str(), x, y))) {
+      return false;
+    }
+    state.rd_last_abs_x.store(x);
+    state.rd_last_abs_y.store(y);
+    return true;
+  }
+
+  bool rd_notify_pointer_relative(double delta_x, double delta_y) {
+    return rd_notify("NotifyPointerMotionRelative", g_variant_new("(dd)", delta_x, delta_y));
+  }
+
+  bool rd_notify_pointer_button(int evdev_button, bool pressed) {
+    return rd_notify("NotifyPointerButton", g_variant_new("(ib)", evdev_button, pressed ? TRUE : FALSE));
+  }
+
+  bool rd_notify_pointer_axis_discrete(int axis, int steps) {
+    return rd_notify("NotifyPointerAxisDiscrete", g_variant_new("(ui)", static_cast<guint32>(axis), steps));
+  }
+
+  bool rd_notify_keyboard_keycode(uint32_t evdev_keycode, bool pressed) {
+    return rd_notify("NotifyKeyboardKeycode", g_variant_new("(ub)", evdev_keycode, pressed ? TRUE : FALSE));
+  }
+
+  std::optional<uint32_t> evdev_keycode_from_vk(uint16_t vk, bool extended) {
+    // Standard PC keyboard correspondence: Windows virtual-key codes to
+    // evdev KEY_* codes (linux/input-event-codes.h).
+    switch (vk) {
+      case 0x08: return 14;   // Backspace -> KEY_BACKSPACE
+      case 0x09: return 15;   // Tab -> KEY_TAB
+      case 0x0D: return extended ? 96 : 28;  // Enter -> KEY_ENTER / KEY_KPENTER
+      case 0x10: return 42;   // Shift -> KEY_LEFTSHIFT
+      case 0x11: return 29;   // Control -> KEY_LEFTCTRL
+      case 0x12: return 56;   // Alt -> KEY_LEFTALT
+      case 0x13: return 119;  // Pause -> KEY_PAUSE
+      case 0x14: return 58;   // CapsLock -> KEY_CAPSLOCK
+      case 0x1B: return 1;    // Escape -> KEY_ESC
+      case 0x20: return 57;   // Space -> KEY_SPACE
+      case 0x21: return 104;  // PageUp -> KEY_PAGEUP
+      case 0x22: return 109;  // PageDown -> KEY_PAGEDOWN
+      case 0x23: return 107;  // End -> KEY_END
+      case 0x24: return 102;  // Home -> KEY_HOME
+      case 0x25: return 105;  // Left -> KEY_LEFT
+      case 0x26: return 103;  // Up -> KEY_UP
+      case 0x27: return 106;  // Right -> KEY_RIGHT
+      case 0x28: return 108;  // Down -> KEY_DOWN
+      case 0x2C: return 99;   // PrintScreen -> KEY_SYSRQ
+      case 0x2D: return 110;  // Insert -> KEY_INSERT
+      case 0x2E: return 111;  // Delete -> KEY_DELETE
+      case 0x30: return 11;   // 0 -> KEY_0
+      case 0x31: return 2;    // 1 -> KEY_1
+      case 0x32: return 3;
+      case 0x33: return 4;
+      case 0x34: return 5;
+      case 0x35: return 6;
+      case 0x36: return 7;
+      case 0x37: return 8;
+      case 0x38: return 9;
+      case 0x39: return 10;   // 9 -> KEY_9
+      case 0x41: return 30;   // A -> KEY_A
+      case 0x42: return 48;
+      case 0x43: return 46;
+      case 0x44: return 32;
+      case 0x45: return 18;
+      case 0x46: return 33;
+      case 0x47: return 34;
+      case 0x48: return 35;
+      case 0x49: return 23;
+      case 0x4A: return 36;
+      case 0x4B: return 37;
+      case 0x4C: return 38;
+      case 0x4D: return 50;
+      case 0x4E: return 49;
+      case 0x4F: return 24;
+      case 0x50: return 25;
+      case 0x51: return 16;
+      case 0x52: return 19;
+      case 0x53: return 31;
+      case 0x54: return 20;
+      case 0x55: return 22;
+      case 0x56: return 47;
+      case 0x57: return 17;
+      case 0x58: return 45;
+      case 0x59: return 21;
+      case 0x5A: return 44;   // Z -> KEY_Z
+      case 0x5B: return 125;  // Left Windows -> KEY_LEFTMETA
+      case 0x5C: return 126;  // Right Windows -> KEY_RIGHTMETA
+      case 0x5D: return 139;  // Menu -> KEY_MENU
+      case 0x60: return 82;   // Numpad0 -> KEY_KP0
+      case 0x61: return 79;
+      case 0x62: return 80;
+      case 0x63: return 81;
+      case 0x64: return 75;
+      case 0x65: return 76;
+      case 0x66: return 77;
+      case 0x67: return 71;
+      case 0x68: return 72;
+      case 0x69: return 73;   // Numpad9 -> KEY_KP9
+      case 0x6A: return 55;   // Multiply -> KEY_KPASTERISK
+      case 0x6B: return 78;   // Add -> KEY_KPPLUS
+      case 0x6D: return 74;   // Subtract -> KEY_KPMINUS
+      case 0x6E: return 83;   // Decimal -> KEY_KPDOT
+      case 0x6F: return 98;   // Divide -> KEY_KPSLASH
+      case 0x70: return 59;   // F1 -> KEY_F1
+      case 0x71: return 60;
+      case 0x72: return 61;
+      case 0x73: return 62;
+      case 0x74: return 63;
+      case 0x75: return 64;
+      case 0x76: return 65;
+      case 0x77: return 66;
+      case 0x78: return 67;
+      case 0x79: return 68;   // F10 -> KEY_F10
+      case 0x7A: return 87;   // F11 -> KEY_F11
+      case 0x7B: return 88;   // F12 -> KEY_F12
+      case 0x90: return 69;   // NumLock -> KEY_NUMLOCK
+      case 0x91: return 70;   // ScrollLock -> KEY_SCROLLLOCK
+      case 0xA0: return 42;   // Left Shift -> KEY_LEFTSHIFT
+      case 0xA1: return 54;   // Right Shift -> KEY_RIGHTSHIFT
+      case 0xA2: return 29;   // Left Control -> KEY_LEFTCTRL
+      case 0xA3: return 97;   // Right Control -> KEY_RIGHTCTRL
+      case 0xA4: return 56;   // Left Alt -> KEY_LEFTALT
+      case 0xA5: return 100;  // Right Alt -> KEY_RIGHTALT
+      case 0xBA: return 39;   // ; -> KEY_SEMICOLON
+      case 0xBB: return 13;   // = -> KEY_EQUAL
+      case 0xBC: return 51;   // , -> KEY_COMMA
+      case 0xBD: return 12;   // - -> KEY_MINUS
+      case 0xBE: return 52;   // . -> KEY_DOT
+      case 0xBF: return 53;   // / -> KEY_SLASH
+      case 0xC0: return 41;   // ` -> KEY_GRAVE
+      case 0xDB: return 26;   // [ -> KEY_LEFTBRACE
+      case 0xDC: return 43;   // \ -> KEY_BACKSLASH
+      case 0xDD: return 27;   // ] -> KEY_RIGHTBRACE
+      case 0xDE: return 40;   // ' -> KEY_APOSTROPHE
+      default: return std::nullopt;
+    }
   }
 }  // namespace virtual_display

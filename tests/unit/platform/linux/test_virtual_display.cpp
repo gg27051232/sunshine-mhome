@@ -291,4 +291,27 @@ TEST(VirtualDisplayScaleTest, FixedScaleWinsOverAuto) {
   EXPECT_DOUBLE_EQ(resolve_scale(config, 2560, supported), 1.25);
 }
 
+TEST(VirtualDisplayRemoteDesktopTest, VkToEvdevMapping) {
+  EXPECT_EQ(evdev_keycode_from_vk(0x41, false), 30u);   // A
+  EXPECT_EQ(evdev_keycode_from_vk(0x5A, false), 44u);   // Z
+  EXPECT_EQ(evdev_keycode_from_vk(0x31, false), 2u);    // 1
+  EXPECT_EQ(evdev_keycode_from_vk(0x30, false), 11u);   // 0
+  EXPECT_EQ(evdev_keycode_from_vk(0x1B, false), 1u);    // Escape
+  EXPECT_EQ(evdev_keycode_from_vk(0x0D, false), 28u);   // Enter
+  EXPECT_EQ(evdev_keycode_from_vk(0x0D, true), 96u);    // Numpad Enter
+  EXPECT_EQ(evdev_keycode_from_vk(0xA0, false), 42u);   // Left Shift
+  EXPECT_EQ(evdev_keycode_from_vk(0xA1, false), 54u);   // Right Shift
+  EXPECT_EQ(evdev_keycode_from_vk(0x25, false), 105u);  // Left arrow
+  EXPECT_EQ(evdev_keycode_from_vk(0x70, false), 59u);   // F1
+  EXPECT_EQ(evdev_keycode_from_vk(0x7B, false), 88u);   // F12
+  EXPECT_FALSE(evdev_keycode_from_vk(0xFF, false).has_value());
+}
+
+TEST(VirtualDisplayRemoteDesktopTest, InputUnavailableWithoutSession) {
+  EXPECT_FALSE(rd_input_available());
+  EXPECT_FALSE(rd_notify_pointer_absolute(100.0, 100.0));
+  EXPECT_FALSE(rd_notify_pointer_button(272, true));
+  EXPECT_FALSE(rd_notify_keyboard_keycode(30, true));
+}
+
 #endif  // __linux__
