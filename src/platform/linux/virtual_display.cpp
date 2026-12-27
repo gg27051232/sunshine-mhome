@@ -702,7 +702,13 @@ namespace {
     GVariantIter *monitors_iter = nullptr;
     GVariantIter *logicals_iter = nullptr;
     GVariant *properties = nullptr;
-    g_variant_get(reply.variant, "(ua((ssss)a(siiddada{sv})a{sv})a(iiduba(ssa{sv})a{sv})a{sv})", &state.serial, &monitors_iter, &logicals_iter, &properties);
+    // GetCurrentState logical-monitor refs are monitor specs a(ssss), unlike
+    // ApplyMonitorsConfig input refs a(ssa{sv}); verified on Mutter 48.
+    if (!g_variant_is_of_type(reply.variant, G_VARIANT_TYPE("(ua((ssss)a(siiddada{sv})a{sv})a(iiduba(ssss)a{sv})a{sv})"))) {
+      VD_LOG(error) << "[vdisplay] Unexpected GetCurrentState reply type: "sv << g_variant_get_type_string(reply.variant);
+      return std::nullopt;
+    }
+    g_variant_get(reply.variant, "(ua((ssss)a(siiddada{sv})a{sv})a(iiduba(ssss)a{sv})a{sv})", &state.serial, &monitors_iter, &logicals_iter, &properties);
     if (properties) {
       g_variant_unref(properties);
     }
@@ -772,35 +778,43 @@ namespace {
     g_variant_iter_free(monitors_iter);
 
     GVariant *logical_value = nullptr;
-    while (g_variant_iter_next(logicals_iter, "@(iiduba(ssa{sv})a{sv})", &logical_value)) {
+    while (g_variant_iter_next(logicals_iter, "@(iiduba(ssss)a{sv})", &logical_value)) {
       gvariant_t logical {logical_value};
       mutter_logical_t parsed;
       gboolean primary = FALSE;
       GVariantIter *refs_iter = nullptr;
       GVariant *logical_props = nullptr;
-      g_variant_get(logical.variant, "(iiduba(ssa{sv})a{sv})", &parsed.x, &parsed.y, &parsed.scale, &parsed.transform, &primary, &refs_iter, &logical_props);
+      g_variant_get(logical.variant, "(iiduba(ssss)a{sv})", &parsed.x, &parsed.y, &parsed.scale, &parsed.transform, &primary, &refs_iter, &logical_props);
       parsed.primary = primary != FALSE;
       if (logical_props) {
         g_variant_unref(logical_props);
       }
       if (refs_iter) {
         GVariant *ref_value = nullptr;
-        while (g_variant_iter_next(refs_iter, "@(ssa{sv})", &ref_value)) {
+        while (g_variant_iter_next(refs_iter, "@(ssss)", &ref_value)) {
           gvariant_t ref {ref_value};
           const char *connector = nullptr;
-          const char *mode_id = nullptr;
-          GVariant *ref_props = nullptr;
-          g_variant_get(ref.variant, "(ssa{sv})", &connector, &mode_id, &ref_props);
-          if (ref_props) {
-            g_variant_unref(ref_props);
-          }
-          parsed.monitors.emplace_back(connector ? connector : "", mode_id ? mode_id : "");
+          const char *vendor = nullptr;
+          const char *product = nullptr;
+          const char *serial = nullptr;
+          g_variant_get(ref.variant, "(ssss)", &connector, &vendor, &product, &serial);
+          // Refs carry no mode id; filled from is-current below.
+          parsed.monitors.emplace_back(connector ? connector : "", "");
         }
         g_variant_iter_free(refs_iter);
       }
       state.logicals.push_back(std::move(parsed));
     }
     g_variant_iter_free(logicals_iter);
+    for (auto &logical : state.logicals) {
+      for (auto &[connector, mode_id] : logical.monitors) {
+        for (const auto &monitor : state.monitors) {
+          if (monitor.connector == connector) {
+            mode_id = monitor.current_mode_id;
+          }
+        }
+      }
+    }
     return state;
   }
 
