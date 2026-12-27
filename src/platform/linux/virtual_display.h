@@ -215,6 +215,26 @@ namespace virtual_display {
   [[nodiscard]] double resolve_scale(const config_t &config, int width, const std::vector<double> &supported_scales);
 
   /**
+   * @brief Pick an advertised mode id matching the desired dimensions.
+   *
+   * Dimensions must match exactly; refresh only breaks ties between modes
+   * with the same dimensions. A virtual monitor advertises a single mode
+   * at the compositor refresh (60 Hz on Mutter 48) regardless of the
+   * client frame rate, so requiring the client's refresh (e.g. 30 fps)
+   * to match would never find the mode and the session layout, including
+   * the logical scale, would never apply.
+   *
+   * @param modes Advertised modes: id and dimensions.
+   * @param desired Desired dimensions and refresh.
+   * @return Best matching mode id, or empty when no mode has the desired dimensions.
+   *
+   * @examples
+   * const auto id {pick_advertised_mode_id(modes, desired)};
+   * @examples_end
+   */
+  [[nodiscard]] std::string pick_advertised_mode_id(const std::vector<std::pair<std::string, display_mode_t>> &modes, const display_mode_t &desired);
+
+  /**
    * @brief Parse a display combination mode from configuration or launch text.
    *
    * Accepts the six canonical names (follow_host, none, activate, primary,

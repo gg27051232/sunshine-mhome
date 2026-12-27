@@ -931,10 +931,6 @@ namespace platf::virtualhid {
   }
 
   void move_mouse(input_context_t &context, int delta_x, int delta_y) {
-    static std::atomic<int> rel_log_count {0};
-    if (rel_log_count.fetch_add(1) < 5) {
-      BOOST_LOG(info) << "[vdisplay] relative mouse packet delta "sv << delta_x << ","sv << delta_y;
-    }
     if (context.mouse) {
       log_failure("submit libvirtualhid mouse movement"sv, context.mouse->move_relative(delta_x, delta_y));
     }
@@ -943,6 +939,19 @@ namespace platf::virtualhid {
   void move_mouse(input_context_t &context, const touch_port_t &touch_port, int delta_x, int delta_y) {
     if (!context.mouse) {
       return;
+    }
+
+    // Client packets arrive through this overload; the plain overload also
+    // serves the synthetic 1,1/-1,-1 frame-wakeup jiggle on connect, which
+    // must not consume the diagnostic budget or masquerade as client input.
+    static std::atomic<int> rel_log_count {0};
+    static std::atomic<long> rel_total_x {0};
+    static std::atomic<long> rel_total_y {0};
+    const long total_x = rel_total_x.fetch_add(delta_x) + delta_x;
+    const long total_y = rel_total_y.fetch_add(delta_y) + delta_y;
+    if (rel_log_count.fetch_add(1) < 20) {
+      BOOST_LOG(info) << "[vdisplay] relative mouse packet delta "sv << delta_x << ","sv << delta_y
+                      << " cumulative "sv << total_x << ","sv << total_y;
     }
 
     context.update_mouse_viewport(touch_port);

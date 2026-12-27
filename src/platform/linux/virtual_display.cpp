@@ -927,10 +927,11 @@ namespace {
    *         mode for physical monitors.
    */
   std::string pick_mode_id(const mutter_monitor_t &monitor, const virtual_display::display_mode_t &desired) {
-    for (const auto &[id, dimensions] : monitor.modes) {
-      if (dimensions.width == desired.width && dimensions.height == desired.height && std::abs(dimensions.refresh_mhz - desired.refresh_mhz) <= 500) {
-        return id;
-      }
+    // Dimensions decide; refresh only breaks ties. The virtual monitor
+    // advertises the compositor refresh (60 Hz) even when the client
+    // streams at 30 fps, so a refresh-exact match would never apply.
+    if (const auto exact = virtual_display::pick_advertised_mode_id(monitor.modes, desired); !exact.empty()) {
+      return exact;
     }
     if (is_virtual_connector(monitor.connector)) {
       return {};
@@ -963,9 +964,10 @@ namespace {
    * @param mode Resolved target mode.
    * @param out_x Receives the target logical x position.
    * @param out_y Receives the target logical y position.
+   * @param out_scale Receives the target logical scale being applied.
    * @return Logical monitors to apply.
    */
-  std::vector<logical_config_t> build_session_layout(const display_state_t &state, const std::string &target_connector, const virtual_display::config_t &config, virtual_display::mode_e effective_mode, const virtual_display::display_mode_t &mode, int &out_x, int &out_y) {
+  std::vector<logical_config_t> build_session_layout(const display_state_t &state, const std::string &target_connector, const virtual_display::config_t &config, virtual_display::mode_e effective_mode, const virtual_display::display_mode_t &mode, int &out_x, int &out_y, double &out_scale) {
     std::string target_mode_id;
     std::vector<double> target_supported_scales;
     for (const auto &monitor : state.monitors) {
@@ -992,6 +994,7 @@ namespace {
       out_y = 0;
       logical_config_t target;
       target.scale = effective_scale;
+      out_scale = effective_scale;
       target.primary = true;
       target.monitors.emplace_back(target_connector, target_mode_id);
       return {target};
@@ -1117,6 +1120,7 @@ namespace {
     }
     target.x = out_x;
     target.y = out_y;
+    out_scale = target.scale;
     logicals.push_back(std::move(target));
     if (std::none_of(logicals.begin(), logicals.end(), [](const logical_config_t &logical) {
           return logical.primary;
@@ -1247,7 +1251,8 @@ namespace {
             if (is_virtual_connector(monitor.connector)) {
               int x = 0;
               int y = 0;
-              const auto logicals = build_session_layout(*display, monitor.connector, state.config, state.effective_mode, state.active_mode, x, y);
+              double applied_scale = 1.0;
+              const auto logicals = build_session_layout(*display, monitor.connector, state.config, state.effective_mode, state.active_mode, x, y, applied_scale);
               if (logicals.empty()) {
                 continue;  // Desired mode not advertised yet; keep polling.
               }
@@ -1255,7 +1260,7 @@ namespace {
                 state.virtual_connector = monitor.connector;
                 state.active_x = x;
                 state.active_y = y;
-                VD_LOG(info) << "[vdisplay] Virtual display "sv << monitor.connector << " active at "sv << state.active_mode.width << "x"sv << state.active_mode.height << "@"sv << (state.active_mode.refresh_mhz / 1000.0) << " position "sv << x << ","sv << y;
+                VD_LOG(info) << "[vdisplay] Virtual display "sv << monitor.connector << " active at "sv << state.active_mode.width << "x"sv << state.active_mode.height << "@"sv << (state.active_mode.refresh_mhz / 1000.0) << " position "sv << x << ","sv << y << " applied scale "sv << applied_scale;
                 return;
               }
               VD_LOG(warning) << "[vdisplay] Failed to apply virtual display layout, retrying"sv;
@@ -1445,6 +1450,22 @@ namespace virtual_display {
       }
     }
     return best;
+  }
+
+  std::string pick_advertised_mode_id(const std::vector<std::pair<std::string, display_mode_t>> &modes, const display_mode_t &desired) {
+    std::string best_id;
+    long best_refresh_distance = -1;
+    for (const auto &[id, dimensions] : modes) {
+      if (dimensions.width != desired.width || dimensions.height != desired.height) {
+        continue;
+      }
+      const long distance = std::labs(static_cast<long>(dimensions.refresh_mhz) - desired.refresh_mhz);
+      if (best_refresh_distance < 0 || distance < best_refresh_distance) {
+        best_refresh_distance = distance;
+        best_id = id;
+      }
+    }
+    return best_id;
   }
 
   std::string serialize_snapshot(const layout_snapshot_t &snapshot) {
@@ -1653,7 +1674,8 @@ namespace virtual_display {
       }
       int x = 0;
       int y = 0;
-      const auto logicals = build_session_layout(*display, target_connector, config, effective_mode, state.active_mode, x, y);
+      double applied_scale = 1.0;
+      const auto logicals = build_session_layout(*display, target_connector, config, effective_mode, state.active_mode, x, y, applied_scale);
       if (logicals.empty() || !apply_layout(display->serial, logicals, remaining_ms())) {
         return fail("ApplyMonitorsConfig for physical target");
       }

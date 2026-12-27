@@ -262,6 +262,27 @@ TEST(VirtualDisplayScaleTest, ResolveScaleSnapsToSupported) {
   EXPECT_DOUBLE_EQ(resolve_scale(config, 2560, {}), 1.5);
 }
 
+TEST(VirtualDisplayModePickTest, DimensionsMatchIgnoresClientRefresh) {
+  // Mutter virtual monitor advertises only the compositor refresh; a
+  // 30 fps client must still match the 2560x1600@60 mode so the session
+  // layout (and its logical scale) applies.
+  const std::vector<std::pair<std::string, display_mode_t>> modes {
+    {"1280x720@60.000", {1280, 720, 60000}},
+    {"2560x1600@60.000", {2560, 1600, 60000}},
+  };
+  EXPECT_EQ(pick_advertised_mode_id(modes, {2560, 1600, 30000}), "2560x1600@60.000");
+  EXPECT_EQ(pick_advertised_mode_id(modes, {2560, 1600, 60000}), "2560x1600@60.000");
+  EXPECT_TRUE(pick_advertised_mode_id(modes, {1920, 1200, 60000}).empty());
+}
+
+TEST(VirtualDisplayModePickTest, RefreshBreaksTies) {
+  const std::vector<std::pair<std::string, display_mode_t>> modes {
+    {"2560x1600@60.000", {2560, 1600, 60000}},
+    {"2560x1600@30.000", {2560, 1600, 30000}},
+  };
+  EXPECT_EQ(pick_advertised_mode_id(modes, {2560, 1600, 30000}), "2560x1600@30.000");
+}
+
 TEST(VirtualDisplayScaleTest, FixedScaleWinsOverAuto) {
   config_t config;
   config.scale = 1.25;
